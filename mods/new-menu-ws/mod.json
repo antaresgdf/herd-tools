@@ -1,0 +1,11 @@
+{
+  "place": "none",
+  "cloned_from": {
+    "name": "new-menu",
+    "version": "0.1.21",
+    "files": {
+      "main.js": "bdc50360e8144379",
+      "mod.json": "433fbf9dfa3e359a"
+    }
+  }
+}

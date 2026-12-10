@@ -1,0 +1,42 @@
+{
+  "place": "none",
+  "overlay": {
+    "width": 480,
+    "height": 440
+  },
+  "palette": [
+    {
+      "title": "ws: New task…",
+      "command": "ws-git.task",
+      "words": "worktree monorepo multirepo task new branch agent up"
+    },
+    {
+      "title": "ws: Open task…",
+      "command": "mod.open",
+      "args": {
+        "name": "ws-git"
+      },
+      "words": "worktree monorepo multirepo task up"
+    },
+    {
+      "title": "ws: Repos panel",
+      "command": "ws-git.toggle",
+      "words": "worktree monorepo multirepo status fetch pull push repos"
+    },
+    {
+      "title": "ws: Commit history",
+      "command": "ws-git.history",
+      "words": "log commits history timeline git"
+    },
+    {
+      "title": "ws: New space…",
+      "command": "ws-git.space",
+      "words": "space new folder project init repos"
+    },
+    {
+      "title": "ws: Repositories…",
+      "command": "ws-git.repos",
+      "words": "repos repositories project compose add remove clone check fix"
+    }
+  ]
+}

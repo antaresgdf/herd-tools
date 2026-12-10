@@ -1,0 +1,20 @@
+{
+  "place": "none",
+  "overlay": {
+    "width": 640,
+    "height": 560
+  },
+  "palette": [
+    {
+      "title": "Agents settings…",
+      "command": "mod.open",
+      "args": { "name": "herdr-agents" },
+      "words": "agents harness enable disable default skills usage limits"
+    },
+    {
+      "title": "Agent activity",
+      "command": "herdr-agents.activity",
+      "words": "agents activity usage tokens cost limits dashboard"
+    }
+  ]
+}

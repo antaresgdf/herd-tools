@@ -1,0 +1,15 @@
+{
+  "place": "none",
+  "cloned_from": {
+    "name": "sheet-side",
+    "version": "0.1.21",
+    "files": {
+      "agents.js": "e7ab650aab117305",
+      "main.js": "2876e2045f1ada6a",
+      "menus.js": "4bfcfb749a5ebf8c",
+      "mod.json": "433fbf9dfa3e359a",
+      "sidebar.js": "b919a71e3a9eccdf",
+      "spaces.js": "6eed92c42fc13e47"
+    }
+  }
+}

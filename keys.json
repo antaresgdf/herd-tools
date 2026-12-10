@@ -1,0 +1,38 @@
+{
+  "mod:code": {
+    "cmd-s": "code.save",
+    "cmd-alt-s": "code.saveAll",
+    "cmd-w": "code.close",
+    "cmd-p": "code.quickOpen",
+    "ctrl-g": "code.gotoLine",
+    "cmd-shift-o": "code.outline",
+    "cmd-t": "code.symbols",
+    "cmd-f": "code.find",
+    "cmd-alt-f": "code.replace",
+    "cmd-g": "code.findNext",
+    "cmd-shift-g": "code.findPrev",
+    "cmd-shift-f": "code.searchFiles",
+    "f12": "code.definition",
+    "cmd-f12": "code.implementation",
+    "shift-f12": "code.references",
+    "f2": "code.rename",
+    "cmd-k cmd-i": "code.hover",
+    "ctrl--": "code.back",
+    "ctrl-shift--": "code.forward",
+    "cmd-shift-v": "code.preview",
+    "alt-z": "code.wrap",
+    "cmd-k enter": "code.keep",
+    "cmd-k cmd-q": "code.lastEdit",
+    "shift-alt-f": "code.format",
+    "cmd-.": "code.quickFix",
+    "ctrl-shift-r": "code.refactor",
+    "shift-f10": "code.contextMenu",
+    "cmd-shift-e": "code.explorer",
+    "cmd-shift-m": "code.problems"
+  },
+  "global": {
+    "cmd-shift-e": "code.explorer",
+    "cmd-shift-f": "code.searchFiles",
+    "cmd-shift-m": "code.problems"
+  }
+}

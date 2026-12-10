@@ -1,0 +1,36 @@
+{
+  "// why": "Type-checks our mods and shared/ against the API of the installed Herdr: make types copies its herdr.d.ts and gpui-kit.d.ts into types/. checkJs without noImplicitAny is the usual first step for typing JavaScript: it catches wrong properties, arguments and calls without annotating every parameter. strictNullChecks is off as in the jsconfig.json Herdr writes into a mod: a view assigns its state in init, which TypeScript cannot see. Clones of shipped mods are Herdr's code, unchanged; only the fork's own files are checked. useUnknownInCatchVariables is off: JavaScript has no syntax to type a catch variable, so strict mode's unknown would need a cast at every catch site.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "lib": [
+      "ES2022"
+    ],
+    "types": [],
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "strictNullChecks": false,
+    "noEmit": true,
+    "paths": {
+      "herdr": [
+        "./types/herdr.d.ts"
+      ]
+    },
+    "noImplicitAny": false,
+    "useUnknownInCatchVariables": false
+  },
+  "include": [
+    "mods/code/**/*.js",
+    "mods/ws-git/*.js",
+    "mods/herdr-agents/*.js",
+    "mods/sheet-side-ws/*.js",
+    "mods/new-menu-ws/wsmenu.js",
+    "shared/**/*.js",
+    "types/*.d.ts"
+  ],
+  "exclude": [
+    "**/*.test.js"
+  ]
+}

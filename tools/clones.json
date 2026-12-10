@@ -1,0 +1,19 @@
+{
+  "// why": "Shipped Herdr mods this layout replaces with clones. A clone is the shipped mod unchanged, except that it imports shared/clone/herdr.js instead of \"herdr\". A clone lives in mods/<to>/; the shim and what it imports come from shared/ (shared/manifest.json). A fork (\"fork\": true) is a clone we change: upstream/<to>/ keeps the clone as made from Herdr, and make sync-upstream merges Herdr's changes into the fork.",
+  "clones": [
+    {
+      "from": "sheet-side",
+      "to": "sheet-side-ws",
+      "fork": true
+    },
+    {
+      "from": "new-menu",
+      "to": "new-menu-ws",
+      "fork": true
+    },
+    {
+      "from": "sheet-tabs",
+      "to": "sheet-tabs-ws"
+    }
+  ]
+}

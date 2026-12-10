@@ -1,0 +1,162 @@
+// The sidebar's Limits block, under Agents: per provider, the session window
+// and the fullest weekly one, plus a line for any other window near its end.
+// Every window is in the tooltip and in Activity. It also asks for the limits
+// on schedule and keeps the activity log, because it is always in the layout.
+import { div } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import * as fs from "fs/promises";
+import { agents, appHome, layout, nextCommand, openOverlay, run, shared, window } from "herdr";
+import { ActivityLog, expired, serial } from "./activity.js";
+import { settingsDialog } from "./catalog.js";
+import { fetchLimits } from "./cli.js";
+import { openActivity } from "./nav.js";
+import { LIMITS, PROVIDERS, SETTINGS, byGroup, enabledProviders, percent, problem, railLevel, railText, resetAt, sidebarWindows, usageSettings } from "./usage.js";
+import { levelColor, meter, programIcon, windowLine } from "./widgets.js";
+
+export const LOG_DIR = () => `${appHome()}/data/herdr-agents/activity`;
+const ROW = 22;
+const PAD = 8;
+
+function findNode(node, id) {
+  if (!node || typeof node !== "object") return null;
+  if (node.id === id) return node;
+  for (const child of node.children ?? []) {
+    const found = findNode(child, id);
+    if (found) return found;
+  }
+  return null;
+}
+
+// Recorder writes the ActivityLog to a file per day, every 5 seconds while
+// something changed, and once more when the block goes or Herdr quits.
+export class Recorder {
+  constructor(cx) {
+    this.log = new ActivityLog(Date.now());
+    // Flushes run one after another: a later snapshot never loses to an earlier one.
+    this.flush = serial(() => this.write());
+    cx.spawn(async (cx) => {
+      await fs.mkdir(LOG_DIR(), { recursive: true });
+      for (const name of expired(await fs.readdir(LOG_DIR()), this.log.day)) await fs.unlink(`${LOG_DIR()}/${name}`);
+      const path = `${LOG_DIR()}/${this.log.day}.jsonl`;
+      this.log.load((await fs.exists(path)) ? await fs.readFile(path, "utf8") : "");
+      cx.notify();
+    });
+    cx.timer.every(5000, (cx) => { cx.spawn(async () => this.flush()); });
+  }
+
+  observe(list) {
+    this.log.observe(list, Date.now());
+  }
+
+  async write() {
+    for (const write of this.log.writes()) {
+      try {
+        await fs.writeFile(`${LOG_DIR()}/${write.day}.jsonl`, write.text);
+      } catch (e) {
+        this.log.failed(write);
+        console.log(`herdr-agents: cannot write the activity log: ${e?.message ?? e}`);
+      }
+    }
+  }
+
+  async close() {
+    this.log.stop(Date.now());
+    await this.flush();
+  }
+}
+
+export class UsagePanel {
+  constructor(options, cx, live) {
+    this.block = options?.block ?? "agent-usage";
+    this.height = null;
+    if (!live) return;
+    this.recorder = new Recorder(cx);
+    // Ask the providers whose time has come (every DEFAULT_INTERVAL minutes by
+    // default, longer after a refusal, kept across restarts), and only while
+    // the window shows. fetchLimits does nothing when none is due.
+    const tick = (cx) => {
+      if (window()?.visible) cx.spawn(async () => fetchLimits());
+    };
+    tick(cx);
+    cx.timer.every(15_000, (cx) => tick(cx));
+    // The palette's "Agent activity" runs herdr-agents.activity: this block is always shown to take it.
+    cx.spawn(async () => {
+      for (;;) {
+        if ((await nextCommand()) === "activity") openActivity();
+      }
+    });
+  }
+
+  // closeView writes what the view still holds when its block goes or Herdr quits.
+  async closeView() {
+    await this.recorder?.close();
+  }
+
+  // fit sizes the block to its rows once, when their number changes.
+  fit(rows) {
+    const height = Math.max(1, rows) * ROW + PAD * 2;
+    if (height === this.height) return;
+    this.height = height;
+    if (findNode(layout(), this.block)) run("layout.resize", { id: this.block, px: height });
+  }
+
+  render(t) {
+    this.recorder?.observe(agents());
+    const settings = usageSettings(shared(SETTINGS));
+    const limits = /** @type {any} */ (shared(LIMITS));
+    const shown = enabledProviders(settings).map((key) => ({ provider: PROVIDERS.find((p) => p.key === key), report: limits?.reports?.find((r) => r.provider === key) }));
+    const narrow = (findNode(layout(), "sidebar")?.size?.px ?? 268) < 160;
+    const now = Date.now();
+    const rows = narrow ? this.railRows(t, shown) : shown.length === 0 ? [this.offRow(t)]
+      : shown.flatMap(({ provider, report }) => this.providerRows(t, provider, report, limits, now));
+    this.fit(rows.length);
+    return v_flex().id("agent-usage").size_full().px(narrow ? 0 : 16).py(PAD).border_t(1).border_color(t.border)
+      .text_size(11.5).text_color(t.muted).children(rows);
+  }
+
+  offRow(t) {
+    return h_flex().id("agent-usage-off").h(ROW).items_center().cursor_pointer().hover((s) => s.text_color(t.foreground))
+      .on_click(() => openOverlay(settingsDialog("usage")))
+      .child("Limits off");
+  }
+
+  // row is a clickable line that opens the Activity tab.
+  row(t, id, tip) {
+    return h_flex().id(id).h(ROW).gap(8).items_center().rounded(5).cursor_pointer()
+      .hover((s) => s.text_color(t.foreground)).tooltip(tip)
+      .on_click(() => openActivity());
+  }
+
+  // providerRows are a provider's sidebar windows, one per line. The
+  // provider's icon leads its first line.
+  providerRows(t, provider, report, limits, now) {
+    const icon = programIcon(t, { icon: provider.icon, tint: false }, 13);
+    const issue = report ? problem(report) : null;
+    const tip = report?.windows?.length ? [`${provider.name}${report.plan ? ` (${report.plan})` : ""}`, ...byGroup(report.windows).map((w) => windowLine(w, now)), ...(issue ? [issue] : [])].join("\n")
+      : `${provider.name}\n${issue ?? limits?.error ?? "Checking…"}`;
+    const id = `agent-usage-${provider.key}`;
+    if (!report?.windows?.length) {
+      return [this.row(t, id, tip).child(icon)
+        .child(div().flex_1().truncate().text_color(issue || limits?.error ? t.blocked : t.dim).child(issue ?? (limits?.error ? "Could not read limits" : "Checking…")))];
+    }
+    return sidebarWindows(report).map((w, i) => this.windowRow(t, `${id}-${i}`, tip, w, now, i === 0 ? icon : div().w(13).flex_none()));
+  }
+
+  // windowRow is one window: name, meter, percent and when it starts over.
+  windowRow(t, id, tip, w, now, lead) {
+    return this.row(t, id, tip).gap(6)
+      .child(lead)
+      .child(div().w(52).flex_none().truncate().child(w.name))
+      .child(div().flex_1().min_w(20).child(meter(t, w, 200, 4).w_full()))
+      .child(div().w(30).flex_none().text_right().text_color(t.foreground).child(percent(w.used_percent)))
+      .child(div().w(62).flex_none().text_right().truncate().text_color(t.dim).child(w.resets_at ? resetAt(w.resets_at, now) : ""));
+  }
+
+  // railRows show each provider on the narrow rail as "13·8", colored by its closest limit.
+  railRows(t, shown) {
+    return shown.map(({ provider, report }) => h_flex().id(`agent-usage-rail-${provider.key}`).h(ROW).gap(4).items_center().justify_center()
+      .tooltip(report?.windows?.length ? report.windows.map((w) => `${w.name} ${percent(w.used_percent)}`).join("\n") : provider.name)
+      .child(programIcon(t, { icon: provider.icon, tint: false }, 11))
+      .child(div().text_size(10).text_color(report?.windows?.length ? levelColor(t, railLevel(report)) : t.dim).child(railText(report))));
+  }
+}

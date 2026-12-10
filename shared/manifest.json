@@ -1,0 +1,52 @@
+{
+  "// why": "Herdr loads a mod only from its own folder, so a module several mods use lives here once and tools/sync-shared.mjs copies it into each mod that imports it, as its basename. The copies are committed: a mod folder works when copied as it is. make check fails when a copy differs from its source.",
+  "mods": {
+    "code": [
+      "ui.js",
+      "tools.js",
+      "env.js",
+      "contracts.js"
+    ],
+    "ws-git": [
+      "ui.js",
+      "catalog.js",
+      "dialogs.js",
+      "tools.js",
+      "env.js",
+      "contracts.js"
+    ],
+    "herdr-agents": [
+      "ui.js",
+      "catalog.js",
+      "clone/clones.js",
+      "tools.js",
+      "env.js",
+      "contracts.js"
+    ],
+    "sheet-side-ws": [
+      "clone/herdr.js",
+      "clone/clonekit.js",
+      "clone/clones.js",
+      "dialogs.js",
+      "tools.js",
+      "env.js",
+      "contracts.js",
+      "catalog.js"
+    ],
+    "sheet-tabs-ws": [
+      "clone/herdr.js",
+      "clone/clonekit.js",
+      "clone/clones.js",
+      "catalog.js",
+      "contracts.js"
+    ],
+    "new-menu-ws": [
+      "clone/herdr.js",
+      "clone/clonekit.js",
+      "clone/clones.js",
+      "catalog.js",
+      "dialogs.js",
+      "contracts.js"
+    ]
+  }
+}

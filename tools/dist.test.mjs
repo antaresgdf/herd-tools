@@ -1,0 +1,83 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { arMember, herdrVersions, npmArch, packageEntry, PLATFORMS, shipped } from "./dist.mjs";
+
+test("a release ships mod files, not tests or the files Herdr writes for editors", () => {
+  for (const name of ["main.js", "lib/text.js", "icons/x.svg", "mod.json"]) assert.ok(shipped(name), name);
+  for (const name of ["lib.test.js", "gpui-kit.d.ts", "jsconfig.json", ".DS_Store", "lib/.hidden/x.js"]) assert.ok(!shipped(name), name);
+});
+
+test("releases are built for darwin and linux, arm64 and amd64, with npm's names", () => {
+  assert.deepEqual(PLATFORMS.map((p) => `${p.os}/${p.arch}`), ["darwin/arm64", "darwin/amd64", "linux/arm64", "linux/amd64"]);
+  assert.equal(npmArch("amd64"), "x64");
+  assert.equal(npmArch("arm64"), "arm64");
+});
+
+function repo(versions) {
+  const root = mkdtempSync(join(tmpdir(), "herdr-dist-"));
+  mkdirSync(join(root, "tools"));
+  const clones = versions.map((v, i) => ({ from: `m${i}`, to: `m${i}-ws` }));
+  writeFileSync(join(root, "tools", "clones.json"), JSON.stringify({ clones }));
+  versions.forEach((v, i) => {
+    mkdirSync(join(root, "mods", `m${i}-ws`), { recursive: true });
+    writeFileSync(join(root, "mods", `m${i}-ws`, "mod.json"), JSON.stringify(v ? { cloned_from: { version: v } } : {}));
+  });
+  return root;
+}
+
+test("a release is made for the one Herdr version its clones come from", () => {
+  assert.deepEqual(herdrVersions(repo(["0.1.21", "0.1.21"])), ["0.1.21"]);
+  assert.throws(() => herdrVersions(repo(["0.1.21", "0.1.22"])), /different or unknown/);
+  assert.throws(() => herdrVersions(repo(["0.1.21", null])), /different or unknown/);
+});
+
+test("the clones in this repo come from one Herdr version", () => {
+  assert.equal(herdrVersions().length, 1);
+});
+
+test("download refuses a file whose SHA-256 is not the pinned one, and keeps none of it", async () => {
+  const { createServer } = await import("node:http");
+  const { createHash } = await import("node:crypto");
+  const { existsSync, readFileSync } = await import("node:fs");
+  const { download } = await import("./dist.mjs");
+  const server = createServer((_req, res) => res.end("payload"));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/f`;
+    const dest = join(mkdtempSync(join(tmpdir(), "herdr-dl-")), "f");
+    await assert.rejects(download(url, dest, "0".repeat(64)), /SHA-256/);
+    assert.ok(!existsSync(dest));
+    const good = createHash("sha256").update("payload").digest("hex");
+    await download(url, dest, good);
+    assert.equal(readFileSync(dest, "utf8"), "payload");
+  } finally {
+    server.close();
+  }
+});
+
+test("an LSP package's id carries its SHA-256, so a rebuild of the same version installs anew", () => {
+  const a = packageEntry("typescript-7.0.2", "f.tar.gz", "a".repeat(64));
+  const b = packageEntry("typescript-7.0.2", "f.tar.gz", "b".repeat(64));
+  assert.equal(a.id, `typescript-7.0.2-${"a".repeat(12)}`);
+  assert.notEqual(a.id, b.id);
+  assert.equal(a.sha256, "a".repeat(64));
+});
+
+test("arMember finds a member of an ar archive, as a .deb is", () => {
+  const member = (name, data) => {
+    const head = Buffer.alloc(60, " ");
+    head.write(name.padEnd(16), 0, "latin1");
+    head.write(String(data.length).padEnd(10), 48, "latin1");
+    head.write("`\n", 58, "latin1");
+    return Buffer.concat([head, Buffer.from(data), Buffer.from(data.length % 2 ? "\n" : "")]);
+  };
+  const ar = Buffer.concat([Buffer.from("!<arch>\n"), member("debian-binary", "2.0\n"), member("control.tar.xz", "abc"), member("data.tar.xz", "payload")]);
+  const found = arMember(ar, "data.tar");
+  assert.equal(found.name, "data.tar.xz");
+  assert.equal(found.data.toString(), "payload");
+  assert.throws(() => arMember(ar, "nope"), /no nope/);
+  assert.throws(() => arMember(Buffer.from("not ar"), "x"), /not an ar archive/);
+});

@@ -1,0 +1,43 @@
+{
+  "place": "none",
+  "title": "Code",
+  "focusable": true,
+  "link_handlers": [
+    {
+      "kind": "file",
+      "pattern": "."
+    }
+  ],
+  "palette": [
+    {
+      "title": "Code: Show Files",
+      "command": "code.explorer",
+      "words": "explorer tree files folder"
+    },
+    {
+      "title": "Code: Find in Files",
+      "command": "code.searchFiles",
+      "words": "search grep ripgrep text"
+    },
+    {
+      "title": "Code: Go to File\u2026",
+      "command": "code.quickOpen",
+      "words": "quick open file fuzzy"
+    },
+    {
+      "title": "Code: Go to Symbol in Workspace\u2026",
+      "command": "code.symbols",
+      "words": "symbol lsp workspace"
+    },
+    {
+      "title": "Code: Show Problems",
+      "command": "code.problems",
+      "words": "diagnostics errors warnings lsp"
+    },
+    {
+      "title": "Code: Install Language Server",
+      "command": "code.installLsp",
+      "words": "lsp language server install node"
+    }
+  ]
+}

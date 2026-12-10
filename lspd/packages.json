@@ -1,0 +1,28 @@
+{
+  "// why": "The LSP packages a release offers; tools/dist.mjs builds them and herdr-tools lsp install installs them on demand. npm: the package is lspd/packages/<name>/ (package.json and package-lock.json), installed with npm ci into its node_modules, for the platform when platform is true. files: executables linked at the top of the package ({os} and {arch} as npm names them). go: a Go program built for the platform. The Node runtime the daemon and the npm servers run on is the release's node package (tools/deps.json).",
+  "packages": {
+    "typescript": {
+      "platform": true,
+      "files": {
+        "tsc": "node_modules/@typescript/typescript-{os}-{arch}/lib/tsc"
+      },
+      "npm": true
+    },
+    "basedpyright": {
+      "npm": true
+    },
+    "vscode-langservers-extracted": {
+      "npm": true
+    },
+    "yaml-language-server": {
+      "npm": true
+    },
+    "bash-language-server": {
+      "npm": true
+    },
+    "gopls": {
+      "go": "golang.org/x/tools/gopls@v0.24.0",
+      "platform": true
+    }
+  }
+}

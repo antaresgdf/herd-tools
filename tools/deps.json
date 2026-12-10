@@ -1,0 +1,61 @@
+{
+  "// why": "Programs a release ships that are not built here, pinned with the SHA-256 their makers publish (ripgrep: the release's .sha256 files; Node: SHASUMS256.txt). tools/dist.mjs downloads them once into dist/.cache and refuses a file whose SHA-256 differs. libatomic: Node's Linux build loads libatomic.so.1, which minimal systems lack; the Node package carries Debian's (GCC runtime library exception), checked by the SHA-256 apt publishes.",
+  "ripgrep": {
+    "version": "16.0.0",
+    "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/{file}",
+    "files": {
+      "darwin-arm64": {
+        "file": "ripgrep-16.0.0-aarch64-apple-darwin.tar.gz",
+        "sha256": "5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1"
+      },
+      "darwin-amd64": {
+        "file": "ripgrep-16.0.0-x86_64-apple-darwin.tar.gz",
+        "sha256": "aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa"
+      },
+      "linux-arm64": {
+        "file": "ripgrep-16.0.0-aarch64-unknown-linux-musl.tar.gz",
+        "sha256": "374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110"
+      },
+      "linux-amd64": {
+        "file": "ripgrep-16.0.0-x86_64-unknown-linux-musl.tar.gz",
+        "sha256": "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"
+      }
+    }
+  },
+  "node": {
+    "version": "26.15.0",
+    "url": "https://nodejs.org/dist/v26.15.0/{file}",
+    "files": {
+      "darwin-arm64": {
+        "file": "node-v26.15.0-darwin-arm64.tar.gz",
+        "sha256": "6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406"
+      },
+      "darwin-amd64": {
+        "file": "node-v26.15.0-darwin-x64.tar.gz",
+        "sha256": "4cb7bb2d4757f21159359588d340a77df31c6055af4948e0891de910474f7f06"
+      },
+      "linux-arm64": {
+        "file": "node-v26.15.0-linux-arm64.tar.gz",
+        "sha256": "7fee839b2ac4e5f1ed4cf56c2e484b317e9ca8e06b7829fa10ba465a98251e67"
+      },
+      "linux-amd64": {
+        "file": "node-v26.15.0-linux-x64.tar.gz",
+        "sha256": "a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0"
+      }
+    }
+  },
+  "libatomic": {
+    "version": "14.2.0-19",
+    "url": "https://deb.debian.org/debian/pool/main/g/gcc-14/{file}",
+    "files": {
+      "linux-arm64": {
+        "file": "libatomic1_14.2.0-19_arm64.deb",
+        "sha256": "7ccff90234484bf21ae5ecb79d25b6a84b2f4038f65dd139085b2e3a937cd8dc"
+      },
+      "linux-amd64": {
+        "file": "libatomic1_14.2.0-19_amd64.deb",
+        "sha256": "212b399aae2f7299203d261a57e49372e09565a9a5ea971905f94a3960366c05"
+      }
+    }
+  }
+}

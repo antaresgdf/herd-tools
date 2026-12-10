@@ -1,0 +1,7 @@
+# Written by Herdr (gpui-shell) for editor support
+mods/*/jsconfig.json
+mods/*/*.d.ts
+node_modules/
+.DS_Store
+dist/
+types/
