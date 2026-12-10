@@ -180,13 +180,16 @@ export class Settings {
         { disabled: Boolean(busy), kind: cell.action.verb === "install" && cell.state !== "modified" ? "primary" : undefined })));
     if (!confirming && !failure) return row;
     if (!confirming) return v_flex().gap(4).child(row).child(note(t, failure, t.blocked));
-    return v_flex().gap(6).child(row).child(h_flex().gap(8).items_center().px(8).py(6).rounded(6).bg(t.hover)
-      .child(div().flex_1().text_size(12).child("Herdr did not write what is there. Replace it with Herdr's? A folder goes to the Trash, a link is removed."))
-      .child(button(t, `skill-${key}-cancel`, "Cancel", () => { this.confirm = null; }))
-      .child(button(t, `skill-${key}-replace`, "Replace", (_e, cx) => {
-        this.confirm = null;
-        this.runSkill(cx, key, cliArgs(cell.action, cell.skill, target));
-      }, { kind: "danger" })));
+    // The question wraps on its own lines, the buttons below it: in one row the
+    // unwrapped text would push them out of the card.
+    return v_flex().gap(6).child(row).child(v_flex().id(`skill-${key}-confirm`).role("alert_dialog").gap(8).px(8).py(6).rounded(6).bg(t.hover)
+      .child(div().min_w(0).text_size(12).child("Herdr did not write what is there. Replace it with Herdr's? A folder goes to the Trash, a link is removed."))
+      .child(h_flex().gap(8).justify_end()
+        .child(button(t, `skill-${key}-cancel`, "Cancel", () => { this.confirm = null; }))
+        .child(button(t, `skill-${key}-replace`, "Replace", (_e, cx) => {
+          this.confirm = null;
+          this.runSkill(cx, key, cliArgs(cell.action, cell.skill, target));
+        }, { kind: "danger" }))));
   }
 
   runSkill(cx, key, args) {

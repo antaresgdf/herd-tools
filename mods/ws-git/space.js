@@ -220,7 +220,7 @@ export class NewSpace {
       })
       .size_full().p(18).gap(10).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().child(title))
+        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(title))
         .child(div().text_size(11).text_color(t.dim).child("Esc")))
       .when(Boolean(this.machine), (el) => el.child(note(t, `On ${this.machine}`, t.dim)))
       .child(body)

@@ -281,7 +281,7 @@ export class Composition {
     return v_flex().id("ws-compose").track_focus(this.handle).on_key_down(onEscape)
       .size_full().p(18).gap(10).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center().gap(8)
-        .child(div().flex_1().text_size(15).font_semibold().child(this.removing ? `Remove ${this.removing.name} from ${project}?` : `Repositories of ${project}`))
+        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(this.removing ? `Remove ${this.removing.name} from ${project}?` : `Repositories of ${project}`))
         .when(this.loading, (el) => el.child(spinner(t)))
         .child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(note(t, this.machine ? `${this.root} on ${this.machine}` : this.root, t.dim))
@@ -291,7 +291,7 @@ export class Composition {
 
   section(t, text, extra) {
     return h_flex().pt(8).gap(8).items_center()
-      .child(div().flex_1().text_size(11.5).font_medium().text_color(t.dim).child(text))
+      .child(div().flex_1().min_w(0).truncate().text_size(11.5).font_medium().text_color(t.dim).child(text))
       .when(Boolean(extra), (el) => el.child(extra));
   }
 

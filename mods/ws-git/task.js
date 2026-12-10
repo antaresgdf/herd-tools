@@ -151,7 +151,7 @@ export class NewTask {
         .when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
         .cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { this.choose(key); cx.notify(); })
-        .child(icon(a)).child(div().flex_1().text_size(12.8).child(a?.name ?? "Terminal"))
+        .child(icon(a)).child(div().flex_1().min_w(0).truncate().text_size(12.8).child(a?.name ?? "Terminal"))
         .when(on, (el) => el.child(div().text_size(12).child("✓")));
     };
     return v_flex().id("ws-task").track_focus(this.handle)

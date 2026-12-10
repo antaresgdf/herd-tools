@@ -480,7 +480,7 @@ export default class WsTasks extends View {
             .child(h_flex().id(`ws-task-${task.task}`).flex_1().min_w(0).px(8).py(5).gap(10).rounded(6).cursor_pointer()
               .hover((s) => s.bg(t.hover))
               .on_click((_e, cx) => this.open(task.task, cx))
-              .child(div().flex_1().text_size(12.8).child(task.task))
+              .child(div().flex_1().min_w(0).truncate().text_size(12.8).child(task.task))
               .child(div().text_size(11.5).text_color(task.changed + task.unpushed + task.errors > 0 ? t.blocked : t.dim)
                 .child(summary(task))))
             .child(h_flex().id(`ws-rm-${task.task}`).size(26).flex_none().items_center().justify_center().rounded(6)
@@ -524,7 +524,7 @@ export default class WsTasks extends View {
       })
       .size_full().p(18).gap(10).bg(t.popover).text_color(t.foreground)
       .child(h_flex().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().child(`Remove task ${name}?`))
+        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(`Remove task ${name}?`))
         .child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(v_flex().id("ws-rm-body").flex_1().min_h(0).gap(6).overflow_y_scroll()
         .when(Boolean(check), (el) => el
