@@ -42,7 +42,8 @@ lspd/
 
 `packages/<имя>/` — npm-пакеты серверов (`package.json` и `package-lock.json`), `packages.json` —
 какие пакеты есть в релизе: для платформы ли он, какие файлы вынести наверх (нативный `tsc` TypeScript 7),
-Go-программы (`gopls`). Их собирает `tools/dist.mjs`.
+Go-программы (`gopls`), программы, скачанные как есть (`merman` — рендерер диаграмм мода code: `standalone`, он
+работает вне демона и не требует Node). Их собирает `tools/dist.mjs`.
 
 После установки релиза:
 
@@ -50,6 +51,7 @@ Go-программы (`gopls`). Их собирает `tools/dist.mjs`.
 …/herdr-tools/current/lspd/       src/, node_modules/ (только ws и vscode-jsonrpc/protocol)
 …/herdr-tools/lsp/node-<версия>/  Node, на котором работают демон и npm-серверы
 …/herdr-tools/lsp/<пакет>-<версия>/  серверы, по одному на пакет, по требованию
+…/herdr-tools/lsp/merman-<версия>/  рендерер диаграмм (herdr-tools diagram), по требованию
 ```
 
 `herdr-tools lsp ensure` запускает `cli.mjs` на Node из пакета и передаёт `HERDR_TOOLS_LSP_DIR`.

@@ -12,6 +12,7 @@ import { props, theme, settings, checking, run, nextCommand, focused, panes, ope
 import { Panel, panelShown } from "./panel.js";
 import { FileView } from "./editor.js";
 import { Picker } from "./picker.js";
+import { DiagramViewer } from "./viewer.js";
 import { Dialog } from "./dialogs.js";
 import { showPanel, PANEL_BLOCK, spaceOf, workspaceOf } from "./context.js";
 import { icon } from "./widgets.js";
@@ -110,6 +111,7 @@ export default class Code extends View {
     else if (view === "button") this.impl = new Button(cx);
     else if (view === "editor") this.impl = typeof props().path === "string" ? new FileView(cx) : new NoFile();
     else if (view === "picker") this.impl = new Picker(cx);
+    else if (view === "diagram") this.impl = new DiagramViewer(cx);
     else this.impl = new Dialog(cx);
   }
 

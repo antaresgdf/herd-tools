@@ -56,6 +56,18 @@ export function languageOf(path) {
   return { grammar, lsp, viewer, label: labelOf(ext, grammar) };
 }
 
+// A Markdown file shows as a preview or as its source, and opens as a preview;
+// every other file has only its source.
+export function initialMode(viewer) {
+  return viewer === "markdown" ? "preview" : "source";
+}
+
+// toggledMode is the mode ⇧⌘V, the toolbar toggle or the context menu switches to.
+export function toggledMode(viewer, mode) {
+  if (viewer !== "markdown") return mode;
+  return mode === "preview" ? "source" : "preview";
+}
+
 const LABELS = {
   ts: "TypeScript", tsx: "TypeScript JSX", mts: "TypeScript", cts: "TypeScript", js: "JavaScript", mjs: "JavaScript",
   cjs: "JavaScript", jsx: "JavaScript JSX", go: "Go", py: "Python", rs: "Rust", json: "JSON", jsonc: "JSON with Comments",

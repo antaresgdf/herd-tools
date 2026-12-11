@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { arMember, herdrVersions, keptGit, npmArch, packageEntry, PLATFORMS } from "./dist.mjs";
@@ -66,6 +66,32 @@ test("an LSP package's id carries its SHA-256, so a rebuild of the same version 
   assert.equal(a.id, `typescript-7.0.2-${"a".repeat(12)}`);
   assert.notEqual(a.id, b.id);
   assert.equal(a.sha256, "a".repeat(64));
+});
+
+test("a standalone package says so in release.json; others carry no flag", () => {
+  assert.equal(packageEntry("merman-0.12.3", "f.tar.gz", "a".repeat(64), { standalone: true }).standalone, true);
+  assert.ok(!("standalone" in packageEntry("gopls-v0.24.0", "f.tar.gz", "a".repeat(64))));
+});
+
+test("a downloaded package is pinned in deps.json for every platform it is built for", () => {
+  const { packages } = JSON.parse(readFileSync(new URL("../lspd/packages.json", import.meta.url), "utf8"));
+  const deps = JSON.parse(readFileSync(new URL("./deps.json", import.meta.url), "utf8"));
+  const downloads = Object.values(packages).filter((spec) => spec.download);
+  assert.ok(downloads.length > 0);
+  for (const spec of downloads) {
+    const dep = deps[spec.download];
+    assert.ok(dep?.version && dep.url.includes("{file}"), `${spec.download}: version and url`);
+    for (const { os, arch } of PLATFORMS) {
+      const pin = dep.files[`${os}-${arch}`];
+      assert.ok(pin?.file.endsWith(".tar.xz") && /^[0-9a-f]{64}$/.test(pin.sha256), `${spec.download} ${os}-${arch}`);
+    }
+  }
+});
+
+test("the code mod's diagram cache names the merman version deps.json pins", async () => {
+  const { RENDERER } = await import("../mods/code/lib/diagrams.js");
+  const deps = JSON.parse(readFileSync(new URL("./deps.json", import.meta.url), "utf8"));
+  assert.ok(RENDERER.startsWith(`merman-${deps.merman.version}+`), RENDERER);
 });
 
 test("arMember finds a member of an ar archive, as a .deb is", () => {

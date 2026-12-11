@@ -120,7 +120,8 @@ func ListPackages(p Paths) ([]PackageStatus, error) {
 }
 
 // InstallPackages installs LSP packages by name from the recorded source; the
-// Node runtime comes first when it is missing, since the daemon runs on it.
+// Node runtime comes first when it is missing and a package runs in the daemon,
+// which runs on it.
 func InstallPackages(ctx context.Context, p Paths, names []string, out io.Writer) error {
 	unlock, err := lock(p)
 	if err != nil {
@@ -135,10 +136,14 @@ func InstallPackages(ctx context.Context, p Paths, names []string, out io.Writer
 	if err != nil {
 		return err
 	}
-	want := []string{rel.LSP.Node}
+	var want []string
 	for _, n := range names {
-		if _, ok := rel.LSP.Packages[n]; !ok {
+		pkg, ok := rel.LSP.Packages[n]
+		if !ok {
 			return fmt.Errorf("no LSP package %q in release %s; there are: %s", n, rel.Version, strings.Join(rel.PackageNames(), ", "))
+		}
+		if !pkg.Standalone && !contains(want, rel.LSP.Node) {
+			want = append([]string{rel.LSP.Node}, want...)
 		}
 		if !contains(want, n) {
 			want = append(want, n)

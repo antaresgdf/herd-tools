@@ -6,12 +6,47 @@ version without a section here, and the GitHub release takes its notes from that
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-11
+
 ### Added
 
+- Code editor: Mermaid diagrams in the Markdown preview. A ` ```mermaid ` block shows as its diagram in the
+  theme's light or dark look; a diagram with an error shows the error above its code. The renderer,
+  [merman](https://github.com/Latias94/merman), is a package installed on demand (**Install merman** under a
+  diagram, or `herdr-tools lsp install merman`), without Node.
+- Code editor: a diagram opens on the whole window (a button on hover, or a double click): fit, zoom around the
+  pointer up to 800% (⌘ with the wheel, a pinch, ⌘= / ⌘- / ⌘0 / ⌘1), move with the wheel or a drag; the part on
+  screen is drawn sharp at the zoom once a gesture stops. **Open in Browser** shows it with its text as text, to
+  select and find.
+- Code editor: the Markdown preview is a centered page or the pane's full width, switched by a toolbar button,
+  the context menu or "Code: Toggle Markdown Full Width", and kept for every preview.
+- `herdr-tools diagram` renders a Mermaid diagram to SVG: on stdout, or written whole to a file (`-out`);
+  `-browser` makes an HTML page with the text as text; `-png` a sharp PNG of it or of a region (`-region`, `-px`,
+  `-max`).
 - English documentation as the source of truth, with Russian translations in `*.ru.md`.
 - Getting started, how-to guides, concepts, troubleshooting and a glossary.
 - `CONTRIBUTING.md`, `SECURITY.md`, issue templates.
 - `make release` and `make publish` require this changelog's section for the version and use it as the release notes.
+- Code editor: a toolbar above the file with Go Back and Go Forward, word wrap and the Markdown preview toggle.
+- Code editor: the Markdown preview toggle in the context menu and in the palette ("Code: Toggle Markdown Preview").
+
+### Changed
+
+- The CLIs offer API 6 (`herdr-tools diagram`): mods of this release install it over an older one.
+- `herdr-tools lsp install` brings the Node runtime only with a package that runs in the language-server daemon.
+- Code editor: the status bar under the file fits its width: a narrow bar hides the line ending first, then
+  indentation, language, Ln/Col. A Markdown preview shows no Ln/Col, indentation or line ending.
+- Code editor: navigation moved from the status bar to the toolbar.
+
+### Removed
+
+- Code editor: the "Preview" tag of a preview tab. Next to the Markdown preview toggle it read as a second
+  toggle that did nothing; an edit, a second click, Enter or ⌘K Enter keep a preview tab, as before.
+
+### Fixed
+
+- Code editor: an image fits the pane at any zoom; it was measured in window pixels and overflowed above 100%.
+- Code editor: the message under the cursor is the line's most severe diagnostic, not the first one listed.
 
 ## [0.6.0] - 2026-12-11
 
@@ -30,5 +65,6 @@ The first public release: herdr-tools as a Herdr gallery entry.
 - The code editor: files as Herdr tabs, search, Quick Open, language servers on demand.
 - Agents settings, plan limits of Claude Code and Codex, the agent activity dashboard.
 
-[Unreleased]: https://github.com/antaresgdf/herdr-tools/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/antaresgdf/herdr-tools/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/antaresgdf/herdr-tools/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/antaresgdf/herdr-tools/releases/tag/v0.6.0

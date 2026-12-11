@@ -155,8 +155,7 @@ export class LspClient {
   // install installs an LSP package (the Node runtime first, when missing),
   // then connects, or has the daemon start the servers that were waiting for it.
   async install(pkg) {
-    const r = await tool("herdr-tools", ["lsp", "install", pkg], { timeout: 600_000 });
-    if (r.code !== 0) throw new Error(lastLine(r.stderr)?.replace(/^herdr-tools: /, "") || `herdr-tools lsp install exited with code ${r.code}`);
+    await installPackage(pkg);
     if (this.socket) {
       this.notify("rescan", {});
       return;
@@ -207,6 +206,13 @@ export const SEVERITY = { 1: "error", 2: "warning", 3: "info", 4: "hint" };
 export const SYMBOL_KIND = [, "file", "module", "namespace", "package", "class", "method", "property", "field", "constructor",
   "enum", "interface", "function", "variable", "constant", "string", "number", "boolean", "array", "object", "key", "null",
   "enum member", "struct", "event", "operator", "type parameter"];
+
+// installPackage installs one of herdr-tools' packages on this computer: a
+// language server (with the Node runtime, when missing) or the diagram renderer.
+export async function installPackage(pkg) {
+  const r = await tool("herdr-tools", ["lsp", "install", pkg], { timeout: 600_000 });
+  if (r.code !== 0) throw new Error(lastLine(r.stderr)?.replace(/^herdr-tools: /, "") || `herdr-tools lsp install exited with code ${r.code}`);
+}
 
 function lastLine(text) {
   return text.trim().split("\n").filter(Boolean).at(-1) ?? "";

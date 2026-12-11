@@ -21,7 +21,8 @@ type Release struct {
 	LSP     LSPIndex `json:"lsp"`
 }
 
-// LSPIndex names the language-server packages this release can install on demand.
+// LSPIndex names the packages this release can install on demand: the
+// language servers, the Node runtime they run on, the diagram renderer.
 type LSPIndex struct {
 	Node     string             `json:"node"` // the package that holds the Node runtime the daemon runs on
 	Packages map[string]Package `json:"packages"`
@@ -32,6 +33,9 @@ type Package struct {
 	ID     string `json:"id"`   // folder name under the LSP folder: name-version
 	File   string `json:"file"` // archive name in the source
 	SHA256 string `json:"sha256"`
+	// Standalone is a program that runs on its own (the diagram renderer):
+	// it needs neither the daemon nor the Node runtime it runs on.
+	Standalone bool `json:"standalone,omitempty"`
 }
 
 // ReadRelease reads dir/release.json and checks it fits this computer.

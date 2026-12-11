@@ -18,11 +18,12 @@ The mods run inside Herdr with your rights. Read this before you add the layout.
 
 **Programs.** The mods run `git`, `sh`, `hc`, `open` (macOS) or `xdg-open` (Linux) and the release's CLIs
 (`ws`, `herdr-agents`, `herdr-tools`, `rg`). Installing the release runs `curl` or `wget`, `tar`, `shasum` or
-`sha256sum`; the macOS Trash runs `osascript`.
+`sha256sum`; the macOS Trash runs `osascript`. The Markdown preview runs the diagram renderer (merman) through
+`herdr-tools diagram` once you install it.
 
 **Files written outside Herdr's folder.**
 
-- `${XDG_DATA_HOME:-~/.local/share}/herdr-tools/` — the release, Node and language servers.
+- `${XDG_DATA_HOME:-~/.local/share}/herdr-tools/` — the release, Node, language servers and the diagram renderer.
 - `~/.local/bin/` — links to `ws`, `herdr-tools` and, on a Mac without git, `git`. The installer never replaces
   a file it did not create.
 - The login shell profile (`~/.zprofile`, `~/.bash_profile` or `~/.profile`) — three lines marked
@@ -41,7 +42,7 @@ it does not send an expired token.
 
 | Destination | Why |
 |---|---|
-| `github.com` (Releases) | the release and the language-server packages |
+| `github.com` (Releases) | the release and the on-demand packages (language servers, diagram renderer) |
 | `api.anthropic.com`, `chatgpt.com` | plan limits |
 | `raw.githubusercontent.com` | model prices (LiteLLM table), once a day |
 | your git remotes | fetch, pull, push, `ws repo origin` checks |
@@ -56,9 +57,10 @@ token from its state file.
 1. The `release.js` of the mods holds the SHA-256 of the release's `SHA256SUMS`. You (or the agent that adds the
    layout) read it with the rest of the mods.
 2. The install refuses a `SHA256SUMS` with another hash, and an archive whose hash differs from `SHA256SUMS`.
-3. The language-server packages and Node are checked against the SHA-256 that the checked release lists for them.
+3. The on-demand packages (Node, language servers, the diagram renderer) are checked against the SHA-256 that the
+   checked release lists for them.
 4. On another machine the archive is checked again there before it is installed.
 
 So the programs you run are exactly those that the reviewed files name. The releases are built with
-`CGO_ENABLED=0` from this repository's sources; the third-party programs in them (ripgrep, Node, git for macOS)
+`CGO_ENABLED=0` from this repository's sources; the third-party programs in them (ripgrep, Node, git for macOS, merman)
 are pinned by SHA-256 in `tools/deps.json`.

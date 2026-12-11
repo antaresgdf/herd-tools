@@ -10,6 +10,7 @@ import { LspClient } from "./lsp.js";
 import { Replies } from "./dialogs.js";
 import * as io from "./io.js";
 import { relative } from "./lib/paths.js";
+import { diagnosticCounts } from "./lib/status.js";
 import { PANEL, PANEL_BLOCK, spaceOf, workspaceOf, openFile } from "./context.js";
 import { icon, toolButton, textToggle, rangeText, severityColor } from "./widgets.js";
 import { fill, spinner } from "./ui.js";
@@ -182,7 +183,7 @@ export class Panel {
     for (const [path, items] of this.diagnostics) {
       const rel = relative(root, path);
       if (rel === null) continue;
-      const errors = items.filter((d) => d.severity === 1).length, warnings = items.filter((d) => d.severity === 2).length;
+      const { errors, warnings } = diagnosticCounts(items);
       if (!errors && !warnings) continue;
       const parts = rel.split("/");
       for (let i = 1; i <= parts.length; i++) {
@@ -262,7 +263,7 @@ export class Panel {
     this.follow(cx);
     this.applyRequest(cx);
     const t = /** @type {Record<string, import("gpui-kit").Color>} */ (theme());
-    const problems = [...this.diagnostics.values()].reduce((n, l) => n + l.filter((d) => d.severity === 1).length, 0);
+    const problems = [...this.diagnostics.values()].reduce((n, l) => n + diagnosticCounts(l).errors, 0);
     const tabs = TABS.filter(([id]) => id !== "references" || this.references);
     const tab = (id, label) => h_flex().id(`ptab-${id}`).h(26).px(8).gap(5).items_center().rounded(6).cursor_pointer().text_size(12)
       .when(this.tab === id, (el) => el.bg(t.selected).text_color(t.foreground)).when(this.tab !== id, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))

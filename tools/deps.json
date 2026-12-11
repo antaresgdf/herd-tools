@@ -1,5 +1,5 @@
 {
-  "// why": "Programs a release ships that are not built here, pinned with the SHA-256 their makers publish (ripgrep: the release's .sha256 files; Node: SHASUMS256.txt). tools/dist.mjs downloads them once into dist/.cache and refuses a file whose SHA-256 differs. libatomic: Node's Linux build loads libatomic.so.1, which minimal systems lack; the Node package carries Debian's (GCC runtime library exception), checked by the SHA-256 apt publishes. git: dugite-native, GitHub Desktop's portable git for macOS (Apple's comes only with Xcode's Command Line Tools), pinned with the .sha256 files of its release; dist drops its Git Credential Manager (.NET, 112 MB). Linux uses the system's git: dugite's Linux build needs glibc 2.34 and the system's libcurl anyway.",
+  "// why": "Programs a release ships that are not built here, pinned with the SHA-256 their makers publish (ripgrep: the release's .sha256 files; Node: SHASUMS256.txt). tools/dist.mjs downloads them once into dist/.cache and refuses a file whose SHA-256 differs. libatomic: Node's Linux build loads libatomic.so.1, which minimal systems lack; the Node package carries Debian's (GCC runtime library exception), checked by the SHA-256 apt publishes. git: dugite-native, GitHub Desktop's portable git for macOS (Apple's comes only with Xcode's Command Line Tools), pinned with the .sha256 files of its release; dist drops its Git Credential Manager (.NET, 112 MB). Linux uses the system's git: dugite's Linux build needs glibc 2.34 and the system's libcurl anyway. merman: the diagram renderer (Mermaid without a browser), pinned with the .sha256 files of its release; its Linux builds need glibc 2.39. A package installed on demand, not in the release archive: 17–20 MB.",
   "ripgrep": {
     "version": "16.0.0",
     "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/{file}",
@@ -69,6 +69,28 @@
       "darwin-amd64": {
         "file": "dugite-native-v2.56.1-238326e-macOS-x64.tar.gz",
         "sha256": "3fdb0c2f102fe0273d64b5d5fb77315c19f2b4648a154593723cb9ed98f2bc7d"
+      }
+    }
+  },
+  "merman": {
+    "version": "0.12.3",
+    "url": "https://github.com/Latias94/merman/releases/download/v0.12.3/{file}",
+    "files": {
+      "darwin-arm64": {
+        "file": "merman-cli-aarch64-apple-darwin.tar.xz",
+        "sha256": "4afc0618b8c9ee58c86c85be6f180a56bd4fcae44390d674bfb541002acee1d0"
+      },
+      "darwin-amd64": {
+        "file": "merman-cli-x86_64-apple-darwin.tar.xz",
+        "sha256": "5d4e1f8898f67db19d31d55e850ec15cc586653b6dd3bb8285425c28fa24ac7f"
+      },
+      "linux-arm64": {
+        "file": "merman-cli-aarch64-unknown-linux-gnu.tar.xz",
+        "sha256": "1e5b0ae8e366f236878f2e1c227e0f956af8b85bad68297043026690a1c0b3be"
+      },
+      "linux-amd64": {
+        "file": "merman-cli-x86_64-unknown-linux-gnu.tar.xz",
+        "sha256": "a97f41b8e60425b2a2a9b81c5707ff233716692785922775b179549a4d895c55"
       }
     }
   }

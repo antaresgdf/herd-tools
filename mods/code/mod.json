@@ -30,6 +30,16 @@
       "words": "symbol lsp workspace"
     },
     {
+      "title": "Code: Toggle Markdown Preview",
+      "command": "code.preview",
+      "words": "markdown preview source md"
+    },
+    {
+      "title": "Code: Toggle Markdown Full Width",
+      "command": "code.markdownWidth",
+      "words": "markdown preview width wide page readable"
+    },
+    {
       "title": "Code: Show Problems",
       "command": "code.problems",
       "words": "diagnostics errors warnings lsp"

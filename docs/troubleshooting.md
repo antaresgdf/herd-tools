@@ -52,8 +52,8 @@ The mods download the release from GitHub Releases. On a computer without access
    node tools/bootstrap.mjs /path/to/folder
    ```
 
-The folder becomes the source of language-server packages too: copy into it the LSP packages of the release
-that you need.
+The folder becomes the source of on-demand packages too: copy into it the packages of the release that you need
+(language servers, `herdr-tools-lsp-merman-…` for diagrams).
 
 `make install` in a checkout builds this computer's release from source and installs it (needs Go and Node).
 
@@ -120,6 +120,16 @@ fix for each one that loses no work. The finding table is in the [ws reference](
 - Restart the daemon: `herdr-tools lsp stop`; the editor starts it again.
 - A server that crashed five times in 3 minutes stays `failed` until the daemon restarts.
 - In a space on another machine there are no language servers.
+
+## A diagram does not show
+
+- The block shows its code and **Install merman**: the renderer is not installed; click the button.
+- The block shows its code and **Diagram error: …**: merman cannot read the diagram. Check it from a terminal:
+  `herdr-tools diagram 'flowchart LR; A-->B'`.
+- A diagram is too small to read: point at it and click **Full Screen** (or double-click it), or switch the
+  preview to full width; full screen zooms up to 800%.
+- On Linux an error about `GLIBC_2.39` means the system is older than merman's build needs (Ubuntu 24.04,
+  Debian 13); an error about fonts means Fontconfig finds no system font.
 
 ## After a Herdr update
 

@@ -3,7 +3,7 @@
 **English** | [Русский](code.ru.md)
 
 Viewing and editing code in Herdr, modeled on VS Code: the space's file tree, editor tabs, syntax colors,
-search, code navigation through language servers (LSP), Markdown and image preview.
+search, code navigation through language servers (LSP), Markdown preview with Mermaid diagrams, image preview.
 
 - `mods/code/` — the `code` mod (installed into `~/.config/herdr-app/mods/code`).
 - `lspd/` — the language-server daemon (see [lspd/README.md](../lspd/README.md),
@@ -33,14 +33,30 @@ panel and the **Files** button in the tab row.
 - **A file is a Herdr tab**, like an editor tab in VS Code: beside the space's terminals and agents, and Herdr
   switches them with its own keys (⇧⌘[ / ⇧⌘]). The pane title is the file's path in the project, the tab name is
   the file name (`● ` before it — unsaved edits). You can split a terminal next to it.
-  - Preview: a file opened with one click replaces the previous preview ("Preview" in the status bar). An edit,
-    a second click, Enter, a click on "Preview" or ⌘K Enter keeps it. An open file does not open twice: its tab is
+  - Preview: a file opened with one click replaces the previous preview. An edit, a second click, Enter or
+    ⌘K Enter keeps it. An open file does not open twice: its tab is
     shown. Opening gives the file the keyboard.
-  - Banners, status bar: errors and warnings, the message under the cursor, Ln/Col, indentation, line ending,
-    language, language server state.
+  - The toolbar above the file: Go Back and Go Forward, word wrap (source text only), the Markdown preview's
+    width (preview only), the Markdown preview toggle.
+  - Banners, the status bar under the file: errors and warnings (a click opens Problems), the message under the
+    cursor (the most severe one), Ln/Col, indentation, line ending, language, language server state. A narrow bar
+    hides the line ending first, then indentation, language, Ln/Col. A Markdown preview shows no Ln/Col,
+    indentation or line ending.
   - Closing a tab with Herdr's cross does not ask about unsaved text: the edits are kept as a backup and come back
     the next time the file opens (a notification says so). ⌘W in the editor asks.
-  - Markdown opens as a preview (links to files open in the editor), ⇧⌘V — the source.
+  - Markdown opens as a preview (links to files open in the editor). ⇧⌘V, the button in the toolbar, the
+    context menu or the palette command "Code: Toggle Markdown Preview" switch between the preview and the source.
+    The preview is a centered page (up to 900 px) or the pane's full width: the toolbar button, the context menu
+    or "Code: Toggle Markdown Full Width" switch every preview, and the choice is kept.
+    A ` ```mermaid ` block shows as its diagram, in the theme's light or dark look. The renderer (merman) is a
+    package installed on demand: until it is there, the block shows its code and an **Install merman** button.
+    A diagram with an error shows the error above its code.
+  - A diagram under the pointer shows two buttons: **Full Screen** (or a double click) and **Open in Browser**.
+    Full screen fits the diagram to the window. The wheel and the trackpad move it, a drag moves it, ⌘ with the
+    wheel or a pinch zooms around the pointer, up to 800%; ⌘= / ⌘- zoom, ⌘0 fits, ⌘1 shows 100%, a double click
+    switches between fit and 100%. Esc closes. While it moves the diagram may look soft; a moment after it
+    stops, the part on screen is drawn sharp. The browser gets an HTML page with the diagram's
+    text as text: select and find it, zoom without limit.
     Images (PNG, JPEG, GIF, WebP, BMP, ICO, SVG): size, fit or 100% on click.
     Binary and too large files do not open.
   - An agent or a script opens a file the same way:
@@ -85,6 +101,12 @@ replace a key you already bound to something else without asking you.
 - Up to 2 MB — editing with syntax colors; up to 7 MB — read-only without colors; larger — does not open.
 - Herdr's `EditorState` gives the syntax colors. It has no TypeScript grammar: TS uses the JavaScript grammar.
 - Herdr shows images only from its own folder: the mod copies them to `~/.config/herdr-app/data/code/images/`.
+- Diagrams: Herdr's Markdown view shows no images, so the preview draws the text between diagrams as separate
+  views and each diagram as an image. `herdr-tools diagram` renders a block on this computer with
+  [merman](https://github.com/Latias94/merman) (Mermaid without a browser) to SVG with the text as outlines.
+  The SVGs (and the browser's pages) are cached in `~/.config/herdr-app/data/code/diagrams/` by source, look and renderer version (a new
+  merman draws them anew); a diagram unused for 30 days leaves the cache. `herdr-tools diagram -out` writes each
+  file whole (a temporary file and a rename), so copies of the mod never read half of one.
 
 ## Limits
 
@@ -95,4 +117,12 @@ replace a key you already bound to something else without asking you.
 - No inline error marks, no completion and no hover popups at the cursor: `EditorState` gives no decorations and
   no cursor coordinates. Errors are in the status bar and Problems; the symbol description is above the status bar.
 - Find in file selects a match but does not highlight all of them at once. No project-wide replace.
+- Diagrams: only ` ```mermaid ` (or `~~~mermaid`) blocks at the start of a line; one in a blockquote stays code.
+  A selection does not run across a diagram. merman's look can differ from Mermaid's in a browser. Its Linux
+  build needs glibc 2.39 (Ubuntu 24.04, Debian 13) and a system font (Fontconfig).
+- Full screen draws PNGs, not the SVG: Herdr draws an SVG at its drawn size and draws nothing for a very large
+  one (a 2423×7671 diagram at 100% on a Retina screen), while it scales a PNG. `herdr-tools diagram -png`
+  draws a backdrop of the whole diagram (4096 px on its longer side) that every gesture moves and scales, and,
+  once a gesture stops, the part on screen at the zoom (`-region`, about 0.1 s), from merman's SVG with real
+  text. The PNGs are drawn for a Retina screen.
 - Project search results arrive all at once when ripgrep finishes.

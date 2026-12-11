@@ -40,7 +40,8 @@ lspd/
 
 `packages/<name>/` holds the servers' npm packages (`package.json` and `package-lock.json`); `packages.json`
 says which packages the release has: whether one is per platform, which files to lift to the top (the native
-TypeScript 7 `tsc`), Go programs (`gopls`). `tools/dist.mjs` builds them.
+TypeScript 7 `tsc`), Go programs (`gopls`), programs downloaded as they are (`merman`, the code mod's diagram
+renderer: `standalone`, it runs outside the daemon and needs no Node). `tools/dist.mjs` builds them.
 
 After the release is installed:
 
@@ -48,6 +49,7 @@ After the release is installed:
 …/herdr-tools/current/lspd/            src/, node_modules/ (only ws and vscode-jsonrpc/protocol)
 …/herdr-tools/lsp/node-<version>/      Node that runs the daemon and the npm servers
 …/herdr-tools/lsp/<package>-<version>/ servers, one per package, on demand
+…/herdr-tools/lsp/merman-<version>/    the diagram renderer (herdr-tools diagram), on demand
 ```
 
 `herdr-tools lsp ensure` runs `cli.mjs` on Node from the package and passes `HERDR_TOOLS_LSP_DIR`.

@@ -5,7 +5,9 @@ import { matchScore, scorePath, rank, parseLocation } from "./lib/fuzzy.js";
 import { sortEntries, rows, parseStatus, Decorations, naturalCompare } from "./lib/tree.js";
 import { rgArgs, parseRg } from "./lib/search.js";
 import * as history from "./lib/history.js";
-import { languageOf } from "./lib/lang.js";
+import { languageOf, initialMode, toggledMode } from "./lib/lang.js";
+import { diagnosticCounts, diagnosticAt, statusFields, fieldsRoom, fitFields, fieldWidth } from "./lib/status.js";
+import { splitDiagrams, previewParts, appearanceOf, diagramKey, svgSize, fitWidth, pruneIndex, CACHE_DAYS, diagramArgs, columnWidth, zoomLimits, zoomBy, clampPan, zoomAround, diagramFiles, pngArgs, sharpRegion, regionFile, cacheFile, staleRegions, MAX_ZOOM, BACKDROP_PX, RASTER_PX, PAGE_WIDTH } from "./lib/diagrams.js";
 import { parse as parseEc, globToRegExp, resolve as resolveEc } from "./lib/editorconfig.js";
 import { fromBase64, imageSize, formatSize } from "./lib/bytes.js";
 import { relative, ancestors, resolve, validName } from "./lib/paths.js";
@@ -131,6 +133,15 @@ test("languages and viewers", () => {
   assert.equal(languageOf("/x/data.bin").grammar, "text");
 });
 
+test("a Markdown file opens as a preview and toggles to its source and back; others stay source", () => {
+  assert.equal(initialMode("markdown"), "preview");
+  assert.equal(toggledMode("markdown", "preview"), "source");
+  assert.equal(toggledMode("markdown", "source"), "preview");
+  assert.equal(initialMode("text"), "source");
+  assert.equal(toggledMode("text", "source"), "source");
+  assert.equal(toggledMode("image", "source"), "source");
+});
+
 test("editorconfig: globs, sections and root", () => {
   assert.ok(globToRegExp("*.{js,ts}").test("src/a.ts"));
   assert.ok(!globToRegExp("/src/*.js").test("lib/src/a.js"));
@@ -193,4 +204,198 @@ test("requests: a queue keeps every request in order, for its copy, once", () =>
   const later = requests.post(q, { pane: "c" }, 1000 + 61000);
   assert.deepEqual(later.map((r) => r.pane), ["c"], "requests older than a minute go");
   assert.ok(requests.fresh({ at: 1000 }, 20000) && !requests.fresh({ at: 1000 }, 40000));
+});
+
+const diag = (line, severity, message = "") => ({ range: { start: { line, character: 0 } }, severity, message });
+
+test("status: counts and the most severe diagnostic of a line", () => {
+  const list = [diag(1, 2, "warn"), diag(1, 1, "err"), diag(2, 3, "info"), diag(3, 4, "hint"), diag(3, 2, "warn 3"), diag(3, 1, "err 3")];
+  assert.deepEqual(diagnosticCounts(list), { errors: 2, warnings: 2 });
+  assert.equal(diagnosticAt(list, 1).message, "err", "an error is not hidden behind a warning listed first");
+  assert.equal(diagnosticAt(list, 2).message, "info");
+  assert.equal(diagnosticAt(list, 3).message, "err 3");
+  assert.equal(diagnosticAt(list, 9), null);
+});
+
+const base = {
+  text: true, preview: false, cursor: { line: 4, character: 1, selected: 3 }, settings: { tabs: false, size: 2 },
+  eol: "\r\n", language: "Markdown", lsp: "LSP: none", diagnostics: [diag(0, 1)],
+};
+
+test("status: a text file shows every field; a preview shows no source fields", () => {
+  const all = statusFields(base);
+  assert.deepEqual(all.map((f) => f.id), ["diagnostics", "position", "indent", "eol", "language", "lsp"]);
+  assert.equal(all.find((f) => f.id === "position").text, "Ln 5, Col 2 (3 selected)");
+  assert.equal(all.find((f) => f.id === "indent").text, "Spaces: 2");
+  assert.equal(all.find((f) => f.id === "eol").text, "CRLF");
+  assert.deepEqual(statusFields({ ...base, preview: true }).map((f) => f.id), ["diagnostics", "language", "lsp"]);
+  assert.deepEqual(statusFields({ ...base, cursor: null, lsp: null }).map((f) => f.id), ["diagnostics", "indent", "eol", "language"]);
+  assert.deepEqual(statusFields({ ...base, text: false }).map((f) => f.id), ["language"], "an image or a message shows its language only");
+  assert.equal(statusFields({ ...base, settings: { tabs: true, size: 4 } }).find((f) => f.id === "indent").text, "Tab Size: 4");
+});
+
+test("status: a narrow bar drops the least important fields first and keeps the order", () => {
+  const fields = statusFields(base);
+  const opts = { charWidth: 6, gap: 10 };
+  assert.equal(fitFields(fields, null, opts), fields, "an unmeasured bar keeps all");
+  const total = fields.reduce((w, f) => w + fieldWidth(f, 6), 0) + 10 * (fields.length - 1);
+  assert.equal(fitFields(fields, total, opts).length, fields.length);
+  assert.deepEqual(fitFields(fields, total - 1, opts).map((f) => f.id), ["diagnostics", "position", "indent", "language", "lsp"], "EOL goes first");
+  const three = fieldWidth(fields[0], 6) + fieldWidth(fields[5], 6) + fieldWidth(fields[1], 6) + 20;
+  assert.deepEqual(fitFields(fields, three, opts).map((f) => f.id), ["diagnostics", "position", "lsp"]);
+  assert.deepEqual(fitFields(fields, 0, opts), []);
+});
+
+test("status: the fields' room leaves out the bar's padding and the gap beside the message", () => {
+  const fields = statusFields(base);
+  const opts = { charWidth: 6, gap: 10 };
+  const total = fields.reduce((w, f) => w + fieldWidth(f, 6), 0) + 10 * (fields.length - 1);
+  assert.equal(fieldsRoom(total + 2 * 12 + 10, { pad: 12, gap: 10 }), total);
+  assert.equal(fitFields(fields, fieldsRoom(total + 2 * 12 + 10, { pad: 12, gap: 10 }), opts).length, fields.length);
+  assert.equal(fitFields(fields, fieldsRoom(total + 2 * 12, { pad: 12, gap: 10 }), opts).length, fields.length - 1,
+    "a bar without room for the message's gap drops a field");
+});
+
+test("diagrams: a mermaid fence becomes a diagram between the Markdown around it", () => {
+  const md = "# Title\n\nBefore.\n\n```mermaid\nflowchart LR\n  A-->B\n```\n\nAfter.\n";
+  assert.deepEqual(splitDiagrams(md).parts, [
+    { kind: "markdown", text: "# Title\n\nBefore.\n" },
+    { kind: "diagram", source: "flowchart LR\n  A-->B" },
+    { kind: "markdown", text: "\nAfter.\n" },
+  ]);
+  assert.deepEqual(splitDiagrams("~~~ Mermaid title\ngraph TD\n~~~\r\n").parts, [{ kind: "diagram", source: "graph TD" }], "tildes, case, an info string, CRLF");
+  assert.deepEqual(splitDiagrams("  ```mermaid\n  graph TD\n    A\n  ```").parts, [{ kind: "diagram", source: "graph TD\n  A" }], "the fence's indent leaves its lines");
+});
+
+test("diagrams: code, a longer fence, a quote and an open fence stay Markdown", () => {
+  const nested = "````markdown\n```mermaid\ngraph TD\n```\n````";
+  assert.deepEqual(splitDiagrams(nested).parts, [{ kind: "markdown", text: nested }], "a mermaid fence inside another code block is code");
+  const longer = "````mermaid\ngraph TD\n```\nstill\n````";
+  assert.deepEqual(splitDiagrams(longer).parts, [{ kind: "diagram", source: "graph TD\n```\nstill" }], "a shorter fence does not close a longer one");
+  for (const md of ["> ```mermaid\n> graph TD\n> ```", "```mermaid\ngraph TD\n", "    ```mermaid\n    graph TD\n    ```", "```js\nx\n```", "``` mermaid`x\ny\n```"]) {
+    assert.ok(splitDiagrams(md).parts.every((p) => p.kind === "markdown"), md);
+  }
+});
+
+test("diagrams: link definitions reach every Markdown part, footnotes and code do not", () => {
+  const md = "See [docs][d].\n\n```mermaid\ngraph TD\n```\n\nAgain [docs][d].\n\n[d]: https://x.test\n[^1]: a note\n\n```\n[c]: in code\n```";
+  assert.deepEqual(splitDiagrams(md).definitions, ["[d]: https://x.test"]);
+  const parts = previewParts(md);
+  assert.equal(parts.length, 3);
+  assert.ok(parts[0].text.endsWith("\n\n[d]: https://x.test"));
+  assert.ok(!parts[2].text.includes("[c]: in code\n\n[d]"), "definitions go after the part, once");
+  const plain = "Text [x][y]\n\n[y]: /z";
+  assert.deepEqual(previewParts(plain), [{ kind: "markdown", text: plain }], "without diagrams the document is one part, as it is");
+});
+
+test("diagrams: the look follows the background, the key the source and look", () => {
+  assert.equal(appearanceOf("#1d1f21"), "dark");
+  assert.equal(appearanceOf("#ffffff"), "light");
+  assert.equal(appearanceOf("#F8FAFCff"), "light", "an alpha byte is ignored");
+  assert.throws(() => appearanceOf("red"));
+  assert.equal(appearanceOf("#111"), "dark", "a user theme's #rgb");
+  assert.equal(appearanceOf("#fffa"), "light", "#rgba");
+  const k = diagramKey("graph TD", "dark");
+  assert.match(k, /^[0-9a-z]+-[0-9a-z]+-dark$/);
+  assert.equal(k, diagramKey("graph TD", "dark"));
+  assert.notEqual(k, diagramKey("graph TD", "light"));
+  assert.notEqual(k, diagramKey("graph LR", "dark"));
+});
+
+test("diagrams: an SVG's size comes from its viewBox and fits the width", () => {
+  assert.deepEqual(svgSize('<svg id="m" width="100%" viewBox="-20 -17 408 466" role="x"><g/></svg>'), { width: 408, height: 466 });
+  assert.deepEqual(svgSize("<?xml version='1.0'?><svg viewBox='0,0,10.5,4'>"), { width: 10.5, height: 4 });
+  assert.equal(svgSize('<svg width="10" height="10">'), null);
+  assert.equal(svgSize('<svg viewBox="0 0 0 5">'), null);
+  assert.deepEqual(fitWidth({ width: 400, height: 200 }, 200), { width: 200, height: 100 });
+  assert.deepEqual(fitWidth({ width: 400, height: 200 }, 900), { width: 400, height: 200 }, "never larger than it is");
+});
+
+test("diagrams: the cache drops what was unused for its days and keeps files it does not know", () => {
+  const day = 86_400_000, now = 100 * day;
+  const { keep, remove } = pruneIndex({ "a.svg": now - day, "b.svg": now - (CACHE_DAYS + 1) * day, "gone.svg": now }, ["a.svg", "b.svg", "new.svg"], now);
+  assert.deepEqual(remove, ["b.svg"]);
+  assert.deepEqual(keep, { "a.svg": now - day, "new.svg": now });
+});
+
+test("diagrams: the source follows --, so front matter is not read as a flag; the file is named", () => {
+  const source = "---\ntitle: Flow\n---\nflowchart LR\n  A-->B";
+  assert.deepEqual(diagramArgs("dark", source, { out: "/c/k.svg" }), ["diagram", "-appearance", "dark", "-out", "/c/k.svg", "--", source]);
+  assert.deepEqual(diagramArgs("light", source, { out: "/c/k.browser.svg", browser: true }).slice(0, 4), ["diagram", "-appearance", "light", "-browser"]);
+});
+
+test("preview width: a page is a centered column of at most PAGE_WIDTH, full is the pane", () => {
+  assert.equal(columnWidth("page", 1600), PAGE_WIDTH);
+  assert.equal(columnWidth("page", 600), 600);
+  assert.equal(columnWidth("full", 1600), 1600);
+  assert.equal(columnWidth("page", null), PAGE_WIDTH, "before the pane is measured");
+  assert.equal(columnWidth("full", null), null);
+  assert.throws(() => columnWidth("wide", 100));
+});
+
+test("full screen zoom: fit, never larger than 100% to fit, steps within bounds up to MAX_ZOOM", () => {
+  const big = { width: 2423, height: 7671 }, box = { width: 1600, height: 900 };
+  assert.deepEqual(zoomLimits(big, box), { fit: 900 / 7671, max: MAX_ZOOM });
+  assert.deepEqual(zoomLimits({ width: 400, height: 300 }, box), { fit: 1, max: MAX_ZOOM }, "a small diagram fits at 100%, not larger");
+  assert.equal(zoomBy(0.5, 1, MAX_ZOOM), 0.625);
+  assert.equal(zoomBy(7.9, 1, MAX_ZOOM), MAX_ZOOM, "capped at max");
+  assert.equal(zoomBy(0.11, -1, MAX_ZOOM), 0.1, "floored at 10%");
+});
+
+test("full screen: the backdrop serves until the zoom needs more, then the part on screen is drawn sharp", () => {
+  const view = { x: -50, y: -20, width: 2400, height: 7600 }, box = { width: 1600, height: 900 };
+  const perUnit = BACKDROP_PX / 7600; // device px per unit of the backdrop
+  assert.equal(sharpRegion({ x: 0, y: 0 }, perUnit / 2, box, view), null, "the backdrop is sharp enough");
+  const s = 2, pan = { x: -1000, y: -3000 };
+  const r = sharpRegion(pan, s, box, view);
+  assert.deepEqual(r.region, { x: -50 + 500, y: -20 + 1500, width: 800, height: 450 }, "the part on screen, in viewBox units");
+  assert.deepEqual(r.px, { width: 3200, height: 1800 }, "drawn at the zoom for a Retina screen");
+  const edge = sharpRegion({ x: 100, y: -100 }, 2, box, view);
+  assert.equal(edge.region.x, view.x, "clamped to the diagram where the screen shows past it");
+  const huge = sharpRegion({ x: 0, y: 0 }, 2, { width: 3000, height: 900 }, view);
+  assert.ok(huge.px.width <= RASTER_PX && huge.px.height <= RASTER_PX, "within the PNG limit");
+  assert.equal(sharpRegion({ x: 5000, y: 0 }, 2, box, view), null, "nothing on screen");
+});
+
+test("full screen: PNG arguments, file names and the cache's files", () => {
+  assert.deepEqual(pngArgs("dark", "graph TD", { out: "/c/k.view.png", max: 4096 }), ["diagram", "-appearance", "dark", "-png", "-max", "4096", "-out", "/c/k.view.png", "--", "graph TD"]);
+  assert.deepEqual(pngArgs("light", "graph TD", { out: "/c/r.png", region: { x: 1.23456, y: -2, width: 300, height: 100.5 }, px: { width: 600, height: 201 } }).slice(3, 8),
+    ["-png", "-region", "1.235,-2,300,100.5", "-px", "600x201"]);
+  assert.deepEqual(Object.values(diagramFiles("k")), ["k.svg", "k.html", "k.view.png", "k.view.json"]);
+  assert.equal(regionFile("k", 36 * 36, 3), "k.region-100-3.png");
+  assert.notEqual(regionFile("k", 1, 1), regionFile("k", 2, 1), "a new view never reuses a name Herdr keeps an image for");
+  assert.ok(cacheFile("k.view.json") && cacheFile("k.region-1.png") && cacheFile("k.svg"));
+  assert.ok(!cacheFile("index.json") && !cacheFile("notes.txt"));
+});
+
+test("diagrams: definitions go before a fence left open, not into its code", () => {
+  const md = "Intro [d][d].\n\n```mermaid\ngraph TD\n```\n\n[d]: https://x.test\n\n```mermaid\ngraph LR\n  A-->";
+  const parts = previewParts(md);
+  const last = parts.at(-1).text;
+  assert.ok(last.indexOf("[d]: https://x.test", last.indexOf("\n\n[d]")) < last.indexOf("```mermaid\ngraph LR"), last);
+  assert.ok(last.endsWith("```mermaid\ngraph LR\n  A-->"), "the open block keeps only its own lines");
+});
+
+test("full screen pan: a small diagram stays centered, a large one leaves no gap at an edge", () => {
+  const box = { width: 1000, height: 600 };
+  assert.deepEqual(clampPan({ x: 50, y: -40 }, { width: 400, height: 200 }, box), { x: 300, y: 200 });
+  assert.deepEqual(clampPan({ x: 100, y: -5000 }, { width: 2000, height: 3000 }, box), { x: 0, y: -2400 });
+  assert.deepEqual(clampPan({ x: -300, y: -200 }, { width: 2000, height: 3000 }, box), { x: -300, y: -200 });
+});
+
+test("full screen zoom keeps the point under the pointer in place", () => {
+  const pan = { x: -100, y: -50 }, point = { x: 300, y: 200 };
+  const next = zoomAround(pan, 0.5, 1, point);
+  // The diagram point under the pointer: (point - pan) / scale, the same before and after.
+  assert.deepEqual({ x: (point.x - pan.x) / 0.5, y: (point.y - pan.y) / 0.5 }, { x: (point.x - next.x) / 1, y: (point.y - next.y) / 1 });
+});
+
+test("diagrams: a key's files are the preview's SVG and the browser's page", () => {
+  assert.deepEqual(diagramFiles("abc-1-dark"), { svg: "abc-1-dark.svg", page: "abc-1-dark.html", backdrop: "abc-1-dark.view.png", view: "abc-1-dark.view.json" });
+});
+
+test("full screen: only the regions of views that ended long ago are stale", () => {
+  const now = 10_000_000, hour = 3_600_000;
+  const files = [regionFile("k", now - 2 * hour, 1), regionFile("k", now - 60_000, 2), regionFile("other", now - 2 * hour, 1), "k.svg", "k.region-zz.png"];
+  assert.deepEqual(staleRegions(files, "k", now, hour), [files[0], "k.region-zz.png"]);
 });

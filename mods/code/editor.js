@@ -1,8 +1,8 @@
 // One open file: a Herdr tab whose only pane is this view, as a file is an
 // editor tab in VS Code. The pane header shows the file's path (the pane is
-// named after it); below it come the banners, the find bar, the editor or
-// viewer, the symbol description and the status bar. Language features go
-// through the language-server daemon, lspd (this computer only).
+// named after it); below it come the toolbar, the banners, the find bar, the
+// editor or viewer, the symbol description and the status bar. Language
+// features go through the language-server daemon, lspd (this computer only).
 //
 // Herdr runs tasks spawned from init, render and event handlers, and from
 // long-lived loops: work that starts later (loading, watching) is queued and
@@ -10,15 +10,18 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input, TextView } from "gpui-base";
 import {
-  props, theme, panes, shared, setShared, run, nextCommand, watchFolder, checking, openOverlay, notify,
+  props, theme, settings, panes, shared, setShared, run, nextCommand, watchFolder, checking, openOverlay, notify,
 } from "herdr";
 import { Doc } from "./document.js";
+import { MarkdownPreview, widthMode, toggleWidth } from "./preview.js";
 import { LspClient } from "./lsp.js";
 import { Replies } from "./dialogs.js";
 import { lineStarts, offsetToPos, posToOffset, findAll } from "./lib/text.js";
 import { unified } from "./lib/diff.js";
 import { relative, dirname, resolve as resolvePath } from "./lib/paths.js";
 import { formatSize } from "./lib/bytes.js";
+import { toggledMode } from "./lib/lang.js";
+import { statusFields, fieldsRoom, fitFields, diagnosticAt } from "./lib/status.js";
 import { fresh } from "./lib/requests.js";
 import * as io from "./io.js";
 import {
@@ -33,6 +36,8 @@ import { MODS } from "./contracts.js";
 const LSP_DEBOUNCE = 200;
 const BACKUP_DEBOUNCE = 1000;
 const REMOTE_POLL = 4000;
+// The status bar's padding and gap, and a guess at its text's character width (11.5 px text).
+const STATUS_PAD = 12, STATUS_GAP = 14, STATUS_CHAR = 6.5;
 
 /**
  * The open file, with the view state FileView keeps on it.
@@ -64,6 +69,8 @@ export class FileView {
     this.hover = null;
     this.servers = [];
     this.cursor = null;
+    this.statusWidth = null; // the status bar's width in the pixels the view writes, for its fields to fit
+    this.markdown = null; // the Markdown preview with its diagrams, once shown
     this.published = "";
     // Requests made before this copy started are old, except a recent one
     // for its file: the request that opened this tab (a line, the preview's place).
@@ -541,6 +548,8 @@ export class FileView {
       { id: "copyPath", label: "Copy Path" },
       { id: "copyRel", label: "Copy Relative Path" },
       { id: "reveal", label: "Reveal in Files" },
+      ...(doc.lang.viewer === "markdown" ? [{ separator: true }, { id: "preview", label: doc.mode === "preview" ? "Show Source" : "Open Preview", keys: "⇧⌘V" },
+        ...(doc.mode === "preview" ? [{ id: "markdownWidth", label: widthMode() === "page" ? "Full Width" : "Page Width" }] : [])] : []),
     ];
     const choice = await this.replies.ask("menu", { items }, { kind, width: 260, height: menuHeight(items) });
     if (!choice) return;
@@ -663,7 +672,15 @@ export class FileView {
       case "forward": return this.go(1, cx);
       case "searchFiles": return showPanel("search", { query: doc.state ? this.selectionText() : "" });
       case "reveal": return showPanel("files", { reveal: this.path });
-      case "preview": if (doc.lang.viewer === "markdown") { doc.mode = doc.mode === "preview" ? "source" : "preview"; this.focusEditor(); } return;
+      case "markdownWidth": if (doc.lang.viewer === "markdown") toggleWidth(); return;
+      case "preview": {
+        const mode = toggledMode(doc.lang.viewer, doc.mode);
+        if (mode !== doc.mode) { doc.mode = mode; this.focusEditor(); }
+        // Opening the preview again renders the diagrams that failed: the cause may have passed.
+        // A renderer installed from a terminal shows here too.
+        if (mode === "preview") this.markdown?.retry((d) => (d.state === "error" && !d.final) || d.state === "missing", cx);
+        return;
+      }
       case "wrap": if (doc.state) { doc.wrap = !doc.wrap; doc.state.set_soft_wrap(doc.wrap); } return;
       case "escape": if (this.hover) this.hover = null; else if (this.find) this.closeFind(cx); return;
       case "lastEdit": { const to = lastEdit(this.space); if (to) this.goTo(to.path, { line: to.line, character: to.character }, cx, { preview: false }); return; }
@@ -774,13 +791,14 @@ export class FileView {
       .on_key_down((e, cx) => {
         if (e.keystroke === "escape" && (this.find || this.hover)) { this.command("escape", cx); cx.notify(); }
       })
+      .child(this.renderToolbar(t))
       .when(Boolean(doc.conflict || doc.notice), (el) => el.child(this.renderBanner(t)))
       .when(Boolean(this.find && doc.state), (el) => el.child(this.renderFind(t)))
       .child(div().id("code-body").flex_1().min_h(0).relative()
         .on_mouse_up("left", (e, cx) => this.onEditorClick(e, cx))
         .on_mouse_down("right", (_e, cx) => { this.updateCursor(); cx.spawn(async (cx) => this.contextMenu(cx, "popup")); })
         .on_key_up((_e, cx) => { this.updateCursor(); cx.notify(); })
-        .child(this.renderBody(t)))
+        .child(this.renderBody(t, cx)))
       .when(Boolean(this.hover), (el) => el.child(this.renderHover(t)))
       .child(this.renderStatus(t));
   }
@@ -840,14 +858,16 @@ export class FileView {
         .child(div().w(88))));
   }
 
-  renderBody(t) {
+  renderBody(t, cx) {
     const doc = this.doc;
     if (doc.kind === "loading") return div().size_full().flex().items_center().justify_center().child(spinner(t, 16));
     if (doc.kind === "image") return this.renderImage(t);
     if (doc.kind === "text" && doc.lang.viewer === "markdown" && doc.mode === "preview") {
-      return div().id("md-wrap").size_full().overflow_y_scrollbar().child(div().px(28).py(20).max_w(900)
-        .child(TextView.markdown(`md-${this.pane}`, doc.text()).selectable(true)
-          .on_link_click((url, cx) => this.followLink(url, cx))));
+      this.markdown ??= new MarkdownPreview(`md-${this.pane}`, doc.name, (url, cx) => this.followLink(url, cx));
+      this.markdown.update(doc.text(), t.background, cx);
+      return div().id("md-wrap").size_full().overflow_y_scrollbar()
+        .on_size_change((size, cx) => this.measureBody(size, cx))
+        .child(this.markdown.render(t, this.bodySize?.width ?? null));
     }
     if (doc.kind === "text") return Editor.new(doc.state).size_full();
     const messages = {
@@ -860,6 +880,16 @@ export class FileView {
       .child(div().child(messages[doc.kind] ?? doc.kind));
   }
 
+  // measureBody keeps the body's size in the pixels the view writes:
+  // on_size_change gives window pixels, which Herdr's zoom scales.
+  measureBody({ width, height }, cx) {
+    const zoom = /** @type {number} */ (settings().zoom);
+    const size = { width: width / zoom, height: height / zoom };
+    if (size.width === this.bodySize?.width && size.height === this.bodySize?.height) return;
+    this.bodySize = size;
+    cx.notify();
+  }
+
   renderImage(t) {
     const doc = this.doc, img = doc.image;
     const box = this.bodySize ?? { width: 600, height: 400 };
@@ -868,7 +898,7 @@ export class FileView {
     const scale = doc.zoom === "actual" ? 1 : fit;
     const zoom = doc.zoom === "actual" ? "100% · click to fit" : fit < 1 ? `${Math.round(fit * 100)}% · click for 100%` : "100%";
     return v_flex().id("img-wrap").size_full().bg(t.canvas)
-      .on_size_change((size, cx) => { this.bodySize = size; cx.notify(); })
+      .on_size_change((size, cx) => this.measureBody(size, cx))
       .child(div().id("img-scroll").flex_1().min_h(0).overflow_scroll().flex().items_center().justify_center()
         .when(fit < 1, (el) => el.cursor_pointer().on_click((_e, cx) => { doc.zoom = doc.zoom === "actual" ? "fit" : "actual"; cx.notify(); }))
         .child(image(img.src).w(Math.max(1, natural.width * scale)).h(Math.max(1, natural.height * scale)).flex_none()))
@@ -892,32 +922,77 @@ export class FileView {
       .child(TextView.markdown(`hover-${this.pane}`, this.hover).selectable(true));
   }
 
+  // renderToolbar holds the file's actions, as VS Code's editor title does:
+  // navigation on the left; word wrap, the Markdown preview's width and the
+  // Markdown preview toggle on the right.
+  renderToolbar(t) {
+    const doc = this.doc, nav = navState(this.space);
+    const source = doc.kind === "text" && doc.mode === "source";
+    return h_flex().id("toolbar").h(30).flex_none().px(6).gap(2).items_center().text_size(11.5).text_color(t.muted)
+      .bg(t.chrome).border_b(1).border_color(t.border)
+      .child(toolButton(t, "tb-back", "arrow-left", "Go Back (⌃-)", (_e, cx) => this.go(-1, cx), { size: 22, disabled: !nav.back }))
+      .child(toolButton(t, "tb-fwd", "arrow-right", "Go Forward (⌃⇧-)", (_e, cx) => this.go(1, cx), { size: 22, disabled: !nav.forward }))
+      .child(div().flex_1())
+      .when(Boolean(source && doc.state), (el) => el.child(toolButton(t, "tb-wrap", "wrap", doc.wrap ? "Turn Off Word Wrap (⌥Z)" : "Word Wrap (⌥Z)",
+        (_e, cx) => this.command("wrap", cx), { size: 22, active: doc.wrap })))
+      .when(doc.kind === "text" && doc.lang.viewer === "markdown" && doc.mode === "preview", (el) => el.child(this.widthToggle(t)))
+      .when(doc.kind === "text" && doc.lang.viewer === "markdown", (el) => el.child(this.modeToggle(t)));
+  }
+
+  // widthToggle switches every Markdown preview between a centered page and the pane's width.
+  widthToggle(t) {
+    const page = widthMode() === "page";
+    return toolButton(t, "tb-width", page ? "width-full" : "width-page", page ? "Full Width" : "Page Width",
+      (_e, cx) => this.command("markdownWidth", cx), { size: 22 });
+  }
+
+  // modeToggle switches a Markdown file between its preview and its source, as ⇧⌘V does.
+  modeToggle(t) {
+    const preview = this.doc.mode === "preview";
+    return toolButton(t, "tb-mode", preview ? "code" : "book-open", preview ? "Show Source (⇧⌘V)" : "Open Preview (⇧⌘V)",
+      (_e, cx) => this.command("preview", cx), { size: 22 });
+  }
+
+  // renderStatus is the status bar under the file. Its fields (lib/status.js)
+  // give way from the least important when the bar is narrow; the message under
+  // the cursor takes the space that is left.
   renderStatus(t) {
-    const doc = this.doc;
-    const diags = doc.diagnostics ?? [];
-    const errors = diags.filter((d) => d.severity === 1).length, warnings = diags.filter((d) => d.severity === 2).length;
-    const here = doc.state && this.cursor ? diags.find((d) => d.range.start.line === this.cursor.line) : null;
-    const server = doc.lsp ? this.servers.find((s) => s.name === doc.lsp.server && s.root === doc.lsp.root) : null;
-    const item = (id, text, el = div()) => el.id(id).flex_none().child(text);
-    return h_flex().id("status").h(24).flex_none().px(12).gap(14).items_center().text_size(11.5).text_color(t.muted)
-      .bg(t.chrome).border_t(1).border_color(t.border)
-      .child(h_flex().flex_none().gap(2)
-        .child(toolButton(t, "st-back", "arrow-left", "Go Back (⌃-)", (_e, cx) => this.go(-1, cx), { size: 18, disabled: !navState(this.space).back }))
-        .child(toolButton(t, "st-fwd", "arrow-right", "Go Forward (⌃⇧-)", (_e, cx) => this.go(1, cx), { size: 18, disabled: !navState(this.space).forward })))
-      .when(this.preview, (el) => el.child(div().id("st-preview").flex_none().px(6).rounded(4).bg(t.raised).italic().cursor_pointer()
-        .tooltip("A preview: the next file opened with a single click replaces it. Click to keep it open.")
-        .on_click((_e, cx) => { this.keep(); cx.notify(); }).child("Preview")))
-      .when(Boolean(doc.state), (el) => el
-        .child(h_flex().id("st-diag").gap(8).flex_none().cursor_pointer().on_click(() => showPanel("problems"))
-          .child(h_flex().gap(3).items_center().child(icon("error", 12).text_color(errors ? t.ansi1 : t.dim)).child(String(errors)))
-          .child(h_flex().gap(3).items_center().child(icon("alert", 12).text_color(warnings ? t.blocked : t.dim)).child(String(warnings)))))
-      .child(div().flex_1().min_w(0).truncate().text_color(here ? severityColor(here.severity, t) : t.muted).child(here ? here.message.split("\n")[0] : ""))
-      .when(Boolean(doc.state && this.cursor), (el) => el.child(item("st-pos", `Ln ${this.cursor.line + 1}, Col ${this.cursor.character + 1}${this.cursor.selected ? ` (${this.cursor.selected} selected)` : ""}`)))
-      .when(Boolean(doc.state), (el) => el
-        .child(item("st-indent", doc.settings.tabs ? `Tab Size: ${doc.settings.size}` : `Spaces: ${doc.settings.size}`))
-        .child(item("st-eol", doc.format.eol === "\r\n" ? "CRLF" : "LF")))
-      .child(item("st-lang", doc.lang.label))
-      .when(Boolean(doc.state && doc.lang.lsp), (el) => el.child(this.lspItem(server, t, item)));
+    const doc = this.doc, text = Boolean(doc.state), preview = doc.mode === "preview";
+    const diagnostics = doc.diagnostics ?? [];
+    const server = this.serverOf();
+    const missing = this.missingPackage(server);
+    const fields = statusFields({
+      text, preview, cursor: this.cursor, settings: doc.settings, eol: doc.format.eol, language: doc.lang.label,
+      lsp: doc.lang.lsp ? (missing ? this.installLabel(missing) : this.lspLabel(server)) : null, diagnostics,
+    });
+    const room = this.statusWidth === null ? null : fieldsRoom(this.statusWidth, { pad: STATUS_PAD, gap: STATUS_GAP });
+    const shown = fitFields(fields, room, { charWidth: STATUS_CHAR, gap: STATUS_GAP });
+    const here = text && !preview && this.cursor ? diagnosticAt(diagnostics, this.cursor.line) : null;
+    const field = (f) => {
+      if (f.id === "diagnostics") return this.diagnosticsItem(f, t);
+      if (f.id === "lsp") return this.lspItem(f.text, server, missing, t);
+      return div().id(`st-${f.id}`).flex_none().whitespace_nowrap().child(f.text);
+    };
+    const [before, after] = [shown.filter((f) => f.id === "diagnostics"), shown.filter((f) => f.id !== "diagnostics")];
+    return h_flex().id("status").h(24).flex_none().px(STATUS_PAD).gap(STATUS_GAP).items_center().overflow_hidden()
+      .text_size(11.5).text_color(t.muted).bg(t.chrome).border_t(1).border_color(t.border)
+      .on_size_change(({ width }, cx) => {
+        const w = width / /** @type {number} */ (settings().zoom); // window pixels, which Herdr's zoom scales
+        if (w !== this.statusWidth) { this.statusWidth = w; cx.notify(); }
+      })
+      .children(before.map(field))
+      .child(div().id("st-message").flex_1().min_w(0).truncate().text_color(here ? severityColor(here.severity, t) : t.muted)
+        .child(here ? here.message.split("\n")[0] : ""))
+      .children(after.map(field));
+  }
+
+  diagnosticsItem(f, t) {
+    const label = `${f.errors} error${f.errors === 1 ? "" : "s"}, ${f.warnings} warning${f.warnings === 1 ? "" : "s"}. Show Problems (⇧⌘M)`;
+    return h_flex().id("st-diagnostics").gap(8).flex_none().rounded(4).px(2).cursor_pointer().hover((s) => s.bg(t.hover))
+      .role("button").accessibility_label(label).tooltip(label)
+      .on_click(() => showPanel("problems"))
+      .child(h_flex().gap(3).items_center().child(icon("error", 12).text_color(f.errors ? t.ansi1 : t.dim)).child(String(f.errors)))
+      .child(h_flex().gap(3).items_center().child(icon("alert", 12).text_color(f.warnings ? t.blocked : t.dim)).child(String(f.warnings)));
   }
 
   // serverOf is the status of the server that has the file, if any.
@@ -932,18 +1007,20 @@ export class FileView {
     return this.lsp?.missing ?? (server?.state === "missing" ? server.package : null);
   }
 
-  // lspItem is the language-server part of the status bar; a missing LSP package is a
+  installLabel(missing) {
+    return this.installing ? `LSP: installing ${this.installing}…` : `LSP: install ${missing}`;
+  }
+
+  // lspItem is the language-server field of the status bar; a missing LSP package is a
   // button that installs it, as the code.installLsp command does.
-  lspItem(server, t, item) {
-    const doc = this.doc;
-    const missing = this.missingPackage(server);
+  lspItem(label, server, missing, t) {
+    const item = div().id("st-lsp").flex_none().whitespace_nowrap().child(label);
     if (missing) {
-      const label = this.installing ? `LSP: installing ${this.installing}…` : `LSP: install ${missing}`;
-      return item("st-lsp", label, div().text_color(t.ansi4).cursor_pointer()
-        .tooltip(`${missing} is not installed. Click to install it from herdr-tools' package source.`)
-        .on_click((_e, cx) => this.command("installLsp", cx))); // the code.installLsp command, the same path
+      const hint = `${missing} is not installed. Click to install it from herdr-tools' package source.`;
+      return item.text_color(t.ansi4).cursor_pointer().role("button").accessibility_label(hint).tooltip(hint)
+        .on_click((_e, cx) => this.command("installLsp", cx)); // the code.installLsp command, the same path
     }
-    return item("st-lsp", this.lspLabel(server), div().text_color(server?.state === "failed" || doc.lspError ? t.ansi1 : t.dim));
+    return item.text_color(server?.state === "failed" || this.doc.lspError ? t.ansi1 : t.dim);
   }
 
   lspLabel(server) {

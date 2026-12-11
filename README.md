@@ -70,7 +70,7 @@ The `code` mod opens each file as a Herdr tab beside the terminals and agents of
 
 - Files tree with git status colors, project search (ripgrep), Quick Open (⌘P) for files, lines and symbols.
 - Language servers: go to definition, references, rename, problems. They install on demand, with a click.
-- Markdown preview and images.
+- Markdown preview with Mermaid diagrams, and images.
 - ⌘-click on `path:line:col` in a terminal opens the file at that line.
 - When an agent changes a file you have open, a clean buffer reloads; edited text gets a diff to choose from.
 - Unsaved text survives a closed tab or a restart (hot exit).
@@ -146,7 +146,7 @@ terminals do not see `ws` and `git`.
 |---|---|
 | `${XDG_DATA_HOME:-~/.local/share}/herdr-tools/versions/<version>/` | the release: `bin/` (`ws`, `herdr-agents`, `herdr-tools`, `rg`), `lspd/`; on macOS also `git/` and `bin/git` |
 | `…/herdr-tools/current` | link to the release in use; the mods run the CLIs from here |
-| `…/herdr-tools/lsp/` | Node and language servers, on demand (see below) |
+| `…/herdr-tools/lsp/` | Node, language servers and the diagram renderer, on demand (see below) |
 | `~/.local/bin/ws`, `~/.local/bin/herdr-tools` | links to the CLIs for the terminal |
 | `~/.local/bin/git` | only on a Mac without its own `git` (no Command Line Tools): link to the release's `git` |
 | login shell profile: `~/.zprofile` (zsh); the first of `~/.bash_profile`, `~/.bash_login`, `~/.profile` (bash); `~/.profile` (others) | only when the login shell's `PATH` lacks `~/.local/bin` (or has it after `/usr/bin` when `git` is installed): three lines marked `# herdr-tools`. fish is not edited: the install prints what to run (`fish_add_path`) |
@@ -177,11 +177,13 @@ Uninstall in this order. First switch the layout (`ctrl-shift-l`) and remove the
 from `~/.config/herdr-app/`, as for any gallery entry. Then run `herdr-tools uninstall`. If you start with
 `uninstall`, the remaining mods install the release again on their next start.
 
-### Language servers on demand
+### Language servers and diagrams on demand
 
 The `lspd` daemon comes in the release; Node (≈45 MB) and each server are separate packages. When the editor
 shows a file whose server is missing, the status bar shows **LSP: install …**: a click installs the package
 (and Node, if it is not there yet) from the same source as the release, with a SHA-256 check.
+The Mermaid renderer for the Markdown preview, [merman](https://github.com/Latias94/merman) (≈28 MB), is a
+package of its own without Node: **Install merman** under a diagram installs it.
 List: `herdr-tools lsp ls`.
 
 ## What the mods do outside the window

@@ -1,5 +1,6 @@
 // Command herdr-tools installs, checks and removes a herdr-tools release, and
-// runs the code mod's language-server daemon and its on-demand packages.
+// runs the code mod's language-server daemon, its on-demand packages and its
+// diagram renderer.
 package main
 
 import (
@@ -10,8 +11,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"herdr-tools/ws/internal/install"
@@ -28,11 +32,16 @@ commands:
   uninstall             remove what herdr-tools installed
   lsp ensure|stop|status
                         the language-server daemon of the code mod
-  lsp install NAME...   install LSP packages (the Node runtime comes with the first)
-  lsp ls                list the LSP packages
+  lsp install NAME...   install packages (a language server brings the Node runtime)
+  lsp ls                list the packages
+  diagram [-appearance light|dark] [-browser] [-out FILE] [--] SOURCE
+                        render a Mermaid diagram to SVG (package merman): on stdout,
+                        or written whole to FILE; -browser: an HTML page, text as text
+  diagram -png [-region X,Y,W,H] (-px WxH | -max N) -out FILE [--] SOURCE
+                        a sharp PNG of the diagram or a part of it; prints its viewBox
   version               the build and the API it offers the mods (JSON)
 
-Exit codes: 0 done, 1 failed, 2 usage, 3 an LSP package is not installed.
+Exit codes: 0 done, 1 failed, 2 usage, 3 a package is not installed.
 `
 
 var errUsage = errors.New("usage")
@@ -74,6 +83,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		cmdErr = c.uninstall(args[1:])
 	case "lsp":
 		cmdErr = c.lsp(args[1:])
+	case "diagram":
+		cmdErr = c.diagram(args[1:])
 	case "version":
 		cmdErr = json.NewEncoder(stdout).Encode(version.Get())
 	default:
@@ -196,6 +207,99 @@ func (c *cli) uninstall(args []string) error {
 		return err
 	}
 	return install.Uninstall(c.ctx, c.paths, c.stdout, nil)
+}
+
+func (c *cli) diagram(args []string) error {
+	fs := c.flags("diagram")
+	appearance := fs.String("appearance", "light", "the diagram's look: light or dark")
+	browser := fs.Bool("browser", false, "an HTML page for a browser: the text stays text, on the diagram's background")
+	png := fs.Bool("png", false, "a PNG of the diagram or of -region, sharp at its size; prints the diagram's viewBox as JSON")
+	region := fs.String("region", "", "with -png: the part to draw, x,y,width,height in the diagram's viewBox units")
+	px := fs.String("px", "", "with -png: the PNG's size, WIDTHxHEIGHT pixels")
+	maxSide := fs.Int("max", 0, "with -png: the PNG's longer side in pixels, keeping the proportions")
+	out := fs.String("out", "", "write to this absolute path, whole, instead of stdout (required with -png)")
+	if err := c.parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return c.usageError("diagram takes the Mermaid source as its one argument")
+	}
+	source := fs.Arg(0)
+	if !*png {
+		if *region != "" || *px != "" || *maxSide != 0 {
+			return c.usageError("-region, -px and -max go with -png")
+		}
+		form := install.ForHerdr
+		if *browser {
+			form = install.ForBrowser
+		}
+		data, err := install.RenderDiagram(c.ctx, c.paths, source, *appearance, form, c.stderr)
+		if err != nil {
+			return rendererExit(err)
+		}
+		if *out != "" {
+			return install.WriteDiagram(*out, data)
+		}
+		_, err = c.stdout.Write(data)
+		return err
+	}
+	if *browser || *out == "" || (*px == "") == (*maxSide == 0) {
+		return c.usageError("-png needs -out and one of -px or -max, and no -browser")
+	}
+	r, err := parseRegion(*region, *px, *maxSide)
+	if err != nil {
+		return c.usageError(err.Error())
+	}
+	data, whole, err := install.RenderRegion(c.ctx, c.paths, source, *appearance, r, c.stderr)
+	if err != nil {
+		return rendererExit(err)
+	}
+	if err := install.WriteDiagram(*out, data); err != nil {
+		return err
+	}
+	return json.NewEncoder(c.stdout).Encode(map[string][4]float64{"viewBox": {whole.X, whole.Y, whole.Width, whole.Height}})
+}
+
+// parseRegion reads -region (x,y,width,height; empty: the whole diagram),
+// -px (WIDTHxHEIGHT) and -max.
+func parseRegion(region, px string, maxSide int) (install.Region, error) {
+	r := install.Region{Max: maxSide}
+	if region != "" {
+		f := strings.Split(region, ",")
+		if len(f) != 4 {
+			return r, fmt.Errorf("-region %q: x,y,width,height", region)
+		}
+		var n [4]float64
+		for i, s := range f {
+			v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+			if err != nil {
+				return r, fmt.Errorf("-region %q: %v", region, err)
+			}
+			n[i] = v
+		}
+		r.Box = install.Box{X: n[0], Y: n[1], Width: n[2], Height: n[3]}
+	}
+	if px != "" {
+		w, h, ok := strings.Cut(px, "x")
+		width, err1 := strconv.Atoi(w)
+		height, err2 := strconv.Atoi(h)
+		if !ok || err1 != nil || err2 != nil {
+			return r, fmt.Errorf("-px %q: WIDTHxHEIGHT", px)
+		}
+		r.Width, r.Height = width, height
+	}
+	return r, nil
+}
+
+// rendererExit turns a failed render into exit code 1: the renderer already
+// said why on stderr, and its own codes must not read as herdr-tools' (2
+// usage, 3 not installed), nor a signal's -1 as 255.
+func rendererExit(err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return &exitError{code: 1}
+	}
+	return err
 }
 
 func (c *cli) lsp(args []string) error {

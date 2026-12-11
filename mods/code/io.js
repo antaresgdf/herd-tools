@@ -11,6 +11,8 @@ import { fromBase64 } from "./lib/bytes.js";
 import { join } from "./lib/paths.js";
 import { rg, tool } from "./env.js";
 import { openCommand } from "./lib/desktop.js";
+import { NOT_INSTALLED } from "./tools.js";
+import { pruneIndex, diagramArgs, diagramFiles, pngArgs, regionFile, cacheFile, staleRegions, BACKDROP_PX } from "./lib/diagrams.js";
 
 // Limits: the editor edits up to EDIT_LIMIT and shows up to READ_LIMIT
 // read-only, without highlighting; exec returns at most 8 MiB.
@@ -152,6 +154,138 @@ export async function cacheImage(bytes, ext) {
   const full = `${dir}/${name}`;
   if (!(await fs.exists(full))) await fs.writeFile(full, bytes);
   return `data/code/images/${name}`;
+}
+
+// The diagram cache: SVGs named by diagramKey, and index.json with each one's last use.
+const DIAGRAMS = "data/code/diagrams";
+
+// MissingRenderer says the diagram renderer (herdr-tools' merman package) is not installed.
+export class MissingRenderer extends Error {}
+
+// cachedDiagram is the cached SVG of a diagram key (its path for image() and
+// its text), or null. herdr-tools writes the files whole (rename), so a file
+// there is complete.
+export async function cachedDiagram(key) {
+  const path = `${DIAGRAMS}/${diagramFiles(key).svg}`;
+  const full = `${appHome()}/${path}`;
+  if (!(await fs.exists(full))) return null;
+  return { path, svg: await fs.readFile(full, "utf8") };
+}
+
+// drawDiagram runs herdr-tools diagram on this computer (files on other
+// machines too: the preview has their text) into the cache file name.
+// Rejects with MissingRenderer, or with the renderer's message.
+async function drawDiagram(source, appearance, name, browser) {
+  await fs.mkdir(`${appHome()}/${DIAGRAMS}`, { recursive: true });
+  const path = `${DIAGRAMS}/${name}`;
+  const r = await tool("herdr-tools", diagramArgs(appearance, source, { out: `${appHome()}/${path}`, browser }), { timeout: 30_000 });
+  if (r.code === NOT_INSTALLED) throw new MissingRenderer("The diagram renderer is not installed.");
+  if (r.code !== 0) throw new Error(r.stderr.trim().replace(/^herdr-tools: /, "") || `herdr-tools diagram exited with code ${r.code}`);
+  return path;
+}
+
+// renderDiagram renders a Mermaid diagram for the preview and caches it under key.
+export async function renderDiagram(source, appearance, key) {
+  const path = await drawDiagram(source, appearance, diagramFiles(key).svg, false);
+  return { path, svg: await fs.readFile(`${appHome()}/${path}`, "utf8") };
+}
+
+// drawPng runs herdr-tools diagram -png into the cache file name and returns
+// its path for image() and the diagram's viewBox.
+async function drawPng(source, appearance, name, options) {
+  await fs.mkdir(`${appHome()}/${DIAGRAMS}`, { recursive: true });
+  const path = `${DIAGRAMS}/${name}`;
+  // herdr-tools gives both of its renderer runs 20 s in all.
+  const r = await tool("herdr-tools", pngArgs(appearance, source, { ...options, out: `${appHome()}/${path}` }), { timeout: 30_000 });
+  if (r.code === NOT_INSTALLED) throw new MissingRenderer("The diagram renderer is not installed.");
+  if (r.code !== 0) throw new Error(r.stderr.trim().replace(/^herdr-tools: /, "") || `herdr-tools diagram exited with code ${r.code}`);
+  const [x, y, width, height] = JSON.parse(r.stdout).viewBox;
+  return { path, view: { x, y, width, height } };
+}
+
+// viewerBackdrop is the full-screen view's PNG of the whole diagram and its
+// viewBox, from the cache when it is there.
+export async function viewerBackdrop(source, appearance, key) {
+  const files = diagramFiles(key);
+  const png = `${appHome()}/${DIAGRAMS}/${files.backdrop}`, json = `${appHome()}/${DIAGRAMS}/${files.view}`;
+  const old = (await fs.exists(json)) ? await fs.readFile(json, "utf8") : null;
+  if (old !== null && (await fs.exists(png))) {
+    try {
+      return { path: `${DIAGRAMS}/${files.backdrop}`, view: JSON.parse(old) };
+    } catch { /* cut short when Herdr stopped: drawn again below */ }
+  }
+  const drawn = await drawPng(source, appearance, files.backdrop, { max: BACKDROP_PX });
+  // Written whole, and only over the file as read: another copy's equal one stands.
+  await writeTextFile(json, JSON.stringify(drawn.view), old).catch(() => null);
+  return drawn;
+}
+
+// viewerRegion draws the n-th sharp PNG of a part of a diagram for the
+// full-screen view that started at view (ms).
+export async function viewerRegion(source, appearance, key, view, n, region, px) {
+  return (await drawPng(source, appearance, regionFile(key, view, n), { region, px })).path;
+}
+
+// dropRegion deletes one sharp PNG of a full-screen view.
+export async function dropRegion(path) {
+  await fs.unlink(`${appHome()}/${path}`).catch(() => null); // gone already
+}
+
+// dropStaleRegions deletes the sharp PNGs of key that views which ended (Herdr
+// closed them) left behind; open views keep theirs (staleRegions).
+export async function dropStaleRegions(key) {
+  const dir = `${appHome()}/${DIAGRAMS}`;
+  if (!(await fs.exists(dir))) return;
+  for (const f of staleRegions(await fs.readdir(dir), key, Date.now(), 3_600_000)) await fs.unlink(`${dir}/${f}`).catch(() => null);
+}
+
+// dropDiagram deletes a cached SVG that cannot be shown (no size), so the next
+// look renders it anew.
+export async function dropDiagram(key) {
+  await fs.unlink(`${appHome()}/${DIAGRAMS}/${diagramFiles(key).svg}`).catch(() => null); // gone already
+}
+
+// diagramGone says the cached SVG of a key is no longer there: another copy
+// pruned it while this one showed it.
+export async function diagramGone(key) {
+  return !(await fs.exists(`${appHome()}/${DIAGRAMS}/${diagramFiles(key).svg}`));
+}
+
+// openDiagramInBrowser renders a diagram as an HTML page with its text as text
+// (to select and find) and opens it in the system's browser, from the cache
+// when it is there.
+export async function openDiagramInBrowser(source, appearance, key) {
+  const name = diagramFiles(key).page;
+  const full = `${appHome()}/${DIAGRAMS}/${name}`;
+  if (!(await fs.exists(full))) await drawDiagram(source, appearance, name, true);
+  await openOnDesktop(full);
+}
+
+// touchDiagrams records the diagrams' use now and deletes those unused for
+// CACHE_DAYS (lib/diagrams.js). Copies share the index: the last write wins,
+// and a file another copy wrote counts as used now.
+export async function touchDiagrams(keys, attempts = 3) {
+  const dir = `${appHome()}/${DIAGRAMS}`;
+  if (!(await fs.exists(dir))) return;
+  const indexFile = `${dir}/index.json`;
+  const before = (await fs.exists(indexFile)) ? await fs.readFile(indexFile, "utf8") : null;
+  let index = {};
+  // An index that does not parse (edited by hand) is rewritten: every file counts as used now.
+  try { index = before ? JSON.parse(before) : {}; } catch { index = {}; }
+  const now = Date.now();
+  for (const key of keys) for (const file of Object.values(diagramFiles(key))) index[file] = now;
+  const files = (await fs.readdir(dir)).filter(cacheFile);
+  const { keep, remove } = pruneIndex(index, files, now);
+  // The index first, replaced whole and only if no other copy wrote it since:
+  // a copy that just used a file has it in its index, and then nothing goes.
+  // A copy that wrote first wins; this one tries again on its index.
+  try {
+    await writeTextFile(indexFile, JSON.stringify(keep), before);
+  } catch {
+    if (attempts > 1) await touchDiagrams(keys, attempts - 1);
+    return;
+  }
+  for (const file of remove) await fs.unlink(`${dir}/${file}`).catch(() => null); // another copy removed it first
 }
 
 // listFiles lists a workspace's files for Quick Open, relative to root.

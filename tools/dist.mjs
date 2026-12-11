@@ -5,7 +5,8 @@
 //
 // dist/ gets, per platform, the release archive herdr-tools-<version>-<os>-<arch>.tar.gz
 // (one folder: release.json, bin/, lspd/, and on macOS git/ with bin/git that
-// runs it), the LSP packages herdr-tools installs on demand, and SHA256SUMS.
+// runs it), the packages herdr-tools installs on demand (language servers, the
+// diagram renderer), and SHA256SUMS.
 // The mods, the layout and the keys are not in it: Herdr's gallery brings
 // them from the repository, and the mods install the release (shared/bootstrap.js).
 // Downloads and LSP packages are cached in dist/.cache by what they are built
@@ -197,6 +198,23 @@ async function lspPackage(name, spec, plat, deps) {
     }
     return { id, file: basename(out), path: out };
   }
+  if (spec.download) {
+    const { version, url, files } = deps[spec.download];
+    const { file, sha256: want } = files[`${plat.os}-${plat.arch}`];
+    const id = `${name}-${version}`;
+    const out = join(LSP_CACHE, `herdr-tools-lsp-${id}${suffix}.tar.gz`);
+    // The pinned archive is in the key: a new pin of the same version builds anew.
+    const stamp = `${out}.key`, key = hashOf(file, want);
+    if (!existsSync(out) || !existsSync(stamp) || readFileSync(stamp, "utf8") !== key) {
+      const archive = await download(url.replace("{file}", file), join(CACHE, "downloads", file), want);
+      const tmp = freshDir(join(CACHE, "tmp", `${id}-${plat.os}-${plat.arch}`));
+      run("tar", ["-xJf", archive, "-C", tmp]);
+      // The archive's top folder: the program, its licenses and notices.
+      tarGz(join(tmp, file.replace(/\.tar\.xz$/, "")), out);
+      writeFileSync(stamp, key);
+    }
+    return { id, file: basename(out), path: out };
+  }
   if (spec.go) {
     const version = spec.go.split("@")[1];
     const id = `${name}-${version}`;
@@ -238,8 +256,10 @@ async function lspPackage(name, spec, plat, deps) {
 }
 
 // packageEntry is a package in release.json. The SHA-256 is in the id: a package
-// rebuilt with the same version but a new lock file installs anew.
-export const packageEntry = (id, file, sum) => ({ id: `${id}-${sum.slice(0, 12)}`, file, sha256: sum });
+// rebuilt with the same version but a new lock file installs anew. A standalone
+// package (the diagram renderer) installs without the Node runtime.
+export const packageEntry = (id, file, sum, { standalone = false } = {}) =>
+  ({ id: `${id}-${sum.slice(0, 12)}`, file, sha256: sum, ...(standalone ? { standalone } : {}) });
 
 async function build(platforms) {
   const version = readFileSync(join(ROOT, "VERSION"), "utf8").trim();
@@ -257,7 +277,7 @@ async function build(platforms) {
     const lsp = { node: "node", packages: {} };
     for (const [name, spec] of [["node", { platform: true }], ...Object.entries(packages)]) {
       const pkg = await lspPackage(name, spec, plat, deps);
-      lsp.packages[name] = packageEntry(pkg.id, pkg.file, sha256(pkg.path));
+      lsp.packages[name] = packageEntry(pkg.id, pkg.file, sha256(pkg.path), { standalone: Boolean(spec.standalone) });
       if (!existsSync(join(DIST, pkg.file))) copyFileSync(pkg.path, join(DIST, pkg.file));
     }
     const top = `herdr-tools-${version}-${plat.os}-${plat.arch}`;

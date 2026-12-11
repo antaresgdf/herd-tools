@@ -7,7 +7,7 @@ import * as fs from "fs/promises";
 import * as io from "./io.js";
 import { fromDisk, toDisk, utf8Length, detectIndent, hash } from "./lib/text.js";
 import { resolve as resolveEditorconfig } from "./lib/editorconfig.js";
-import { languageOf, extension } from "./lib/lang.js";
+import { languageOf, extension, initialMode } from "./lib/lang.js";
 import { imageSize } from "./lib/bytes.js";
 
 const BACKUPS = () => `${appHome()}/data/code/backups`;
@@ -40,7 +40,7 @@ export class Doc {
     this.dirty = false;
     this.conflict = null; // {kind: "save" | "disk" | "backup", raw?: string, text?: string}
     this.settings = { tabs: false, size: 2, trimTrailingWhitespace: false, insertFinalNewline: null };
-    this.mode = this.lang.viewer === "markdown" ? "preview" : "source";
+    this.mode = initialMode(this.lang.viewer);
     this.image = null;
     this.error = null;
     this.lsp = null; // {server, root} once a language server has the file

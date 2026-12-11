@@ -18,6 +18,7 @@ run in the project root or a task folder; `-C DIR` runs them elsewhere. Flags go
 - [Repair a project after a move](#repair-a-project-after-a-move)
 - [Work on another machine](#work-on-another-machine)
 - [Install a language server](#install-a-language-server)
+- [Show Mermaid diagrams in Markdown](#show-mermaid-diagrams-in-markdown)
 
 ## Share the project config with your team
 
@@ -166,3 +167,19 @@ herdr-tools lsp install gopls
 
 Node comes with the first package. To add a server that is not in the list, see
 [lspd/README.md](../lspd/README.md#a-new-server).
+
+## Show Mermaid diagrams in Markdown
+
+Open a Markdown file with a ` ```mermaid ` block. The preview shows the diagram once its renderer is installed:
+click **Install merman** under the block, or run:
+
+```sh
+herdr-tools lsp install merman
+```
+
+The renderer is a standalone package: it does not bring Node. To check a diagram from a terminal:
+`herdr-tools diagram -appearance dark 'flowchart LR; A-->B' > a.svg`.
+
+A large diagram is small in the page. Point at it and click **Full Screen** (or double-click it) to zoom and move
+around it, or **Open in Browser** to read and search its text. For wide diagrams and tables, switch the preview to
+the pane's full width with the toolbar button or "Code: Toggle Markdown Full Width".
