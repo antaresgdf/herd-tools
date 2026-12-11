@@ -12,6 +12,8 @@
 //   "space"         dialog: New space; a git checkout becomes a monorepo project, a
 //                   folder of clones a multi-repo one, an empty folder a new project (space.js)
 //   "repos"         dialog: a project's repositories, ws check and its fixes (compose.js)
+//   "diff"          a tab of the space: one file's change, staged, unstaged or
+//                   of a commit, opened from the panel (difftab.js)
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState } from "gpui-base";
 import {
@@ -24,6 +26,7 @@ import { NewSpace, showSpace, openNewSpace } from "./space.js";
 import { NewTask } from "./task.js";
 import { newTaskDialog, openTaskDialog, reposDialog } from "./dialogs.js";
 import { Composition } from "./compose.js";
+import { DiffTab } from "./difftab.js";
 import { button, iconButton, checkbox, spinner, note, EDGE, LIST, ROW, BOX } from "./ui.js";
 import { BLOCKS, KEYS } from "./contracts.js";
 
@@ -97,14 +100,20 @@ export default class WsTasks extends View {
     else if (this.view === "space") this.screen = new NewSpace(this.handle);
     else if (this.view === "repos") this.screen = new Composition(this.handle, cx);
     else if (this.view === "task") this.screen = new NewTask(this.handle, cx);
+    else if (this.view === "diff") this.screen = new DiffTab(cx);
     else this.initUp(cx);
   }
 
   render(cx) {
     if (this.view === "button") return this.renderButton();
     if (this.view === "panel") return this.renderPanel(cx);
-    if (this.screen) return this.screen.render();
+    if (this.screen) return this.screen.render(cx);
     return this.renderUp();
+  }
+
+  // Herdr closes the view: a diff tab leaves the list of open diff tabs.
+  close() {
+    if (this.screen instanceof DiffTab) this.screen.closeView();
   }
 
   // --- button ---
@@ -268,7 +277,12 @@ export default class WsTasks extends View {
   }
 
   renderPanel(cx) {
-    const dir = contextDir();
+    // A tab without a terminal (a diff, a file) has no folder: the panel
+    // keeps what it shows while one of its space has the keyboard.
+    const f = focused();
+    const keep = Boolean(f?.pane && !f.terminal && f.space === this.space && this.dir);
+    this.space = f?.space ?? null;
+    const dir = keep ? this.dir : contextDir();
     if (dir !== this.dir && !checking()) {
       this.dir = dir;
       this.output = [];

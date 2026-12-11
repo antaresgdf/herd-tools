@@ -8,6 +8,7 @@ import { shared } from "herdr";
 import { button, iconButton, checkbox, field, textarea, spinner, note, age, fullDate, plural, statusColor, split, LIST, ROW, BOX } from "./ui.js";
 // catalog.js comes from herdr-agents on install: the default agent writes messages when the project chooses none.
 import { DEFAULT } from "./catalog.js";
+import { openDiff } from "./difftab.js";
 
 const NET_TIMEOUT = 300_000; // push and delete on origin, set origin (ls-remote and fetch)
 const MAX_ROWS = 300; // longer lists are cut; the CLI shows them whole
@@ -64,7 +65,7 @@ export function renderChanges(nav, s, t) {
   // run puts -r REPO after the command name: ws stage -r REPO -- PATH.
   const run = (label, args, cx, opts = {}) => nav.act(p, label, [args[0], "-r", repo, ...args.slice(1)], cx, opts);
   const conflicts = files.filter(conflict), inIndex = files.filter(staged), inWorktree = files.filter(unstaged);
-  const open = (f, isStaged) => (cx) => nav.push({ kind: "wdiff", repo, path: f.path, staged: isStaged }, cx);
+  const open = (f, isStaged) => () => openDiff({ dir: nav.dir, repo, path: f.path, staged: isStaged });
   const askDiscard = (list) => { p.confirm = { paths: list.map((f) => f.path), untracked: list.filter((f) => f.worktree === "?").map((f) => f.path) }; };
   const message = nav.inputs.commit.value().trim();
   const why = inIndex.length === 0 ? "Stage the files to commit first" : !message ? "Write a commit message" : conflicts.length ? "Resolve the conflicts first" : "";

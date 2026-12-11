@@ -4,12 +4,12 @@
 // Screens stack up; the arrow goes back one, and from the first it closes:
 //   log     commits of every repository by commit time
 //   repo    one repository: Changes, History (with its graph), Branches, Tags
-//   commit  a commit with its files      → diff   one file of it
-//   wdiff   an uncommitted change of one file, staged or not
+//   commit  a commit with its files
+// A file's diff opens in a tab of the space (difftab.js), not here.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, v_virtual_list } from "gpui-base";
 import { theme } from "herdr";
-import { diffModel, diffView } from "./diff.js";
+import { openDiff, markChanged } from "./difftab.js";
 import { graphCell, graphWidth } from "./graph.js";
 import { renderChanges, renderBranches, renderTags, tagForm } from "./repo.js";
 import { button, iconButton, tabs, checkbox, spinner, note, fill, age, fullDate, plural, repoColor, statusColor, split, EDGE, ROW } from "./ui.js";
@@ -42,8 +42,6 @@ const SHAPES = {
   branches: (d) => Array.isArray(d?.branches) && typeof d?.origin === "string",
   tags: Array.isArray,
   commit: (d) => Array.isArray(d?.files),
-  diff: (d) => Array.isArray(d?.lines),
-  wdiff: (d) => Array.isArray(d?.lines),
 };
 
 export class Nav {
@@ -107,8 +105,6 @@ export class Nav {
       case "branches": return ["branches", "--json", ...repo];
       case "tags": return ["tags", "--json", ...repo];
       case "commit": return ["show", "--json", ...repo, p.hash];
-      case "diff": return ["diff", "--json", ...repo, p.hash, p.path];
-      case "wdiff": return ["diff", "--json", ...repo, p.staged ? "-staged" : "-worktree", p.path];
     }
     throw new Error(`unknown screen ${p.kind}`);
   }
@@ -126,7 +122,6 @@ export class Nav {
         if (seq !== p.seq) return;
         if (!SHAPES[p.kind](data)) throw new Error(`ws printed an unknown ${p.kind} format: install the herdr-tools release these mods came with`);
         p.data = data;
-        if (p.kind === "diff" || p.kind === "wdiff") p.model = diffModel(data.lines);
       } catch (e) {
         if (seq !== p.seq) return;
         p.error = e.message;
@@ -146,7 +141,10 @@ export class Nav {
     cx.spawn(async (cx) => {
       const r = await this.call(args, timeout);
       p.busy = null;
-      if (r.ok) done?.();
+      if (r.ok) {
+        done?.();
+        markChanged(this.dir);
+      }
       for (const q of [p, ...also.filter((q) => q !== p && q.data !== undefined)]) this.load(q, cx);
       if (!r.ok) p.actError = r.error;
       else p.actError = null;
@@ -162,8 +160,7 @@ export class Nav {
     switch (s.kind) {
       case "log": body = this.renderLog(s, t, false); break;
       case "repo": body = this.renderRepo(s, t); break;
-      case "commit": body = this.renderCommit(s, t); break;
-      default: body = this.renderDiff(s, t);
+      default: body = this.renderCommit(s, t);
     }
     const error = p.actError || p.error;
     return v_flex().id("ws-history").size_full().min_h(0).overflow_hidden().bg(t.surface).text_color(t.foreground).text_size(12.5)
@@ -185,17 +182,9 @@ export class Nav {
         subtitle = changes ? (changes.branch ? `on ${changes.branch}` : "detached HEAD") : "";
         break;
       }
-      case "commit":
+      default:
         title = s.data?.subject ?? s.hash.slice(0, 10);
         subtitle = `${s.repo} · ${s.hash.slice(0, 10)}`;
-        break;
-      default: {
-        const [folder, name] = split(s.path);
-        const old = s.data?.file?.old_path;
-        const side = s.kind === "wdiff" ? (s.staged ? "staged" : "unstaged") : "";
-        title = name;
-        subtitle = [s.repo, side, old ? `${old} → ${s.path}` : folder].filter(Boolean).join(" · ");
-      }
     }
     const busy = p.loading || Boolean(p.busy);
     return h_flex().flex_none().px(ICON_INSET).py(6).gap(6).items_center()
@@ -328,17 +317,6 @@ export class Nav {
         .child(div().text_size(11).text_color(t.ansi1).child(`−${deleted}`)))
       .child(fill(v_virtual_list("ws-files", d.files.length, FILE_ROW, (i) => d.files[i].path,
         (range) => d.files.slice(range.start, range.end).map(row))
-        .on_item_click((path, cx) => { this.push({ kind: "diff", repo: s.repo, hash: d.hash, path }, cx); cx.notify(); }), "ws-files"));
-  }
-
-  renderDiff(s, t) {
-    const d = s.data;
-    if (!d) return div().flex_1();
-    const line = (text) => div().px(EDGE).py(6).child(note(t, text, t.dim));
-    if (d.binary) return v_flex().flex_1().child(line("Binary file · no text diff"));
-    if (d.lines.length === 0) return v_flex().flex_1().child(line("No text change: mode or type only, or an empty file"));
-    return v_flex().flex_1().min_h(0).border_t(1).border_color(t.border)
-      .child(diffView("ws-diff", s.model, t))
-      .when(Boolean(d.truncated), (el) => el.child(line("Truncated: long lines are cut and only the first 1,500 lines are shown.")));
+        .on_item_click((path) => openDiff({ dir: this.dir, repo: s.repo, path, hash: d.hash })), "ws-files"));
   }
 }

@@ -6,14 +6,87 @@
 
 ## Установка
 
-На машине нужны Herdr 0.1.21 (с `herdr-app` и `hc`), `git`, `sh`, `tar`, `shasum` или `sha256sum`.
-Больше ничего: CLI, `rg`, демон языковых серверов и Node приходят в релизе.
+Релизы есть для macOS и Linux, на arm64 и amd64. Windows не поддерживается. `install.sh` сам выбирает архив
+по `uname -sm`. CLI, `rg`, демон языковых серверов и Node приходят в релизе. Источник релиза — папка
+(её собирает `make dist`) или https-адрес с теми же файлами.
+
+| | macOS | Linux с окном Herdr | Linux без окна (сервер) |
+|---|---|---|---|
+| Что ставится | всё | всё | только CLI |
+| Как | `sh install.sh` | `sh install.sh` | `herdr-tools install -on` с основной машины |
+| Herdr 0.1.21 | нужен | нужен | не нужен |
+
+### macOS
+
+1. Поставьте Herdr 0.1.21 и запустите его один раз: он создаёт `keys.json` и `installed.json`.
+   Проверьте, что `herdr-app` и `hc` есть в `PATH`.
+2. Поставьте `git`: `xcode-select --install`. `sh`, `tar`, `shasum` и `curl` в macOS уже есть.
+3. Поставьте релиз и включите layout:
+
+   ```sh
+   sh install.sh /path/to/dist                           # папка релиза
+   sh install.sh https://example.com/herdr-tools/0.5.1   # или https-адрес
+   herdr-app do layout.switch --name herdr-ws
+   ```
+
+4. Добавьте `~/.local/bin` в `PATH` для `ws` и `herdr-tools` в терминале. macOS его не добавляет:
+
+   ```sh
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
+   ```
+
+Особенности macOS:
+
+- Лимиты Claude Code: `herdr-agents` читает вход из Keychain через `/usr/bin/security`. При первом запросе
+  macOS показывает диалог доступа к Keychain. Выберите «Всегда разрешать», иначе диалог будет повторяться.
+- «В Корзину» в редакторе и `ws trash` вызывают `/usr/bin/trash`. Эта команда есть с macOS 15.
+- Файлы и папки открывает `open`.
+
+### Linux с окном Herdr
+
+1. Поставьте Herdr 0.1.21 и запустите его один раз. Проверьте, что `herdr-app` и `hc` есть в `PATH`.
+2. Поставьте пакеты. `git` и `curl` нужны установке, `gio` — Корзине, `xdg-open` — открытию файлов:
+
+   ```sh
+   sudo apt install git curl libglib2.0-bin xdg-utils   # Debian, Ubuntu
+   sudo dnf install git curl glib2 xdg-utils            # Fedora
+   ```
+
+   `sh`, `tar` и `sha256sum` (coreutils) в этих дистрибутивах уже есть.
+3. Поставьте релиз и включите layout — те же команды, что на macOS:
+
+   ```sh
+   sh install.sh /path/to/dist
+   herdr-app do layout.switch --name herdr-ws
+   ```
+
+4. Проверьте `PATH`. Debian и Ubuntu добавляют `~/.local/bin` из `~/.profile`, если папка была при входе:
+   выйдите из сеанса и войдите снова. В других дистрибутивах добавьте строку
+   `export PATH="$HOME/.local/bin:$PATH"` в `~/.profile`.
+
+Особенности Linux:
+
+- Лимиты Claude Code: вход читается из `~/.claude/.credentials.json` (или из `$CLAUDE_CONFIG_DIR`).
+- Node в релизе — сборка nodejs.org, ей нужна glibc. На дистрибутивах с musl (Alpine) языковые серверы
+  не запустятся. `libatomic.so.1`, которой нет в минимальных системах, приходит в пакете Node.
+
+### Linux без окна: машина для агентов
+
+Машина, где агенты работают через `hc run --on`, получает только CLI (`ws`, `herdr-agents`, `herdr-tools`, `rg`):
+без модов, layout и клавиш. Herdr на ней не нужен. На ней нужны `sh`, `tar`, `sha256sum` или `shasum` и `git`.
+
+Ставьте с основной машины, где herdr-tools уже установлен из папки релиза:
 
 ```sh
-sh install.sh /path/to/dist          # папка релиза (её собирает make dist)
-sh install.sh https://example.com/herdr-tools/0.2.0   # или https-адрес с теми же файлами
-herdr-app do layout.switch --name herdr-ws
+hc machine ls                      # имя машины
+herdr-tools install -on vps        # архив по частям через hc exec, сверка SHA-256 там же
+herdr-tools install -on vps -source /path/to/dist   # другая папка релиза
 ```
+
+Источник — только локальная папка, не URL. В папке должен быть архив той же версии для платформы машины:
+`make dist` собирает все четыре. Чтобы `ws` был в терминале машины, добавьте там `~/.local/bin` в `PATH`.
+
+### Как работает установка
 
 `install.sh` берёт архив для этой ОС и архитектуры, сверяет его с `SHA256SUMS`, распаковывает и запускает
 `herdr-tools install`. Тот сначала всё проверяет и при любой проблеме ничего не меняет:
@@ -53,7 +126,6 @@ HERDR_TOOLS_SIGNERS=/path/to/allowed_signers sh dist/install.sh dist
 
 ```sh
 herdr-tools doctor                 # версия Herdr, CLI и их API, моды, layout, ссылки, пакеты LSP
-herdr-tools install -on vps        # CLI на машину из hc machine ls (архив по частям через hc exec)
 herdr-tools uninstall              # убрать всё своё: моды с меткой, layout, свои клавиши, ссылки, данные
 ```
 
