@@ -11,14 +11,13 @@ import (
 
 // Release is release.json at the top of a release folder:
 //
-//	release.json, bin/ (ws, herdr-agents, herdr-tools, rg), lspd/ (the daemon),
-//	herdr/mods/<name>/, herdr/layouts/<name>.json, herdr/keys.json
+//	release.json, bin/ (ws, herdr-agents, herdr-tools, rg; git on macOS),
+//	lspd/ (the daemon), git/ (macOS: the git bin/git runs)
 type Release struct {
 	Version string   `json:"version"`
 	OS      string   `json:"os"`
 	Arch    string   `json:"arch"`
 	API     int      `json:"api"`
-	Herdr   []string `json:"herdr"` // the Herdr versions the clones of its shipped mods were made from
 	LSP     LSPIndex `json:"lsp"`
 }
 
@@ -62,44 +61,4 @@ func (r Release) PackageNames() []string {
 	}
 	sort.Strings(names)
 	return names
-}
-
-// releaseMods lists the mods a release folder holds.
-func releaseMods(dir string) ([]string, error) {
-	return subdirs(filepath.Join(dir, "herdr", "mods"))
-}
-
-// releaseLayouts lists the layout files a release folder holds.
-func releaseLayouts(dir string) ([]string, error) {
-	entries, err := os.ReadDir(filepath.Join(dir, "herdr", "layouts"))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var out []string
-	for _, e := range entries {
-		if !e.IsDir() && filepath.Ext(e.Name()) == ".json" {
-			out = append(out, e.Name())
-		}
-	}
-	return out, nil
-}
-
-func subdirs(dir string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	var out []string
-	for _, e := range entries {
-		if e.IsDir() && e.Name()[0] != '.' {
-			out = append(out, e.Name())
-		}
-	}
-	return out, nil
 }

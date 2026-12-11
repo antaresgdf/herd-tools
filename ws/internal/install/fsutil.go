@@ -16,7 +16,7 @@ import (
 )
 
 // writeFileAtomic writes through a temporary file, fsync and a rename. A path
-// that is a link (a keys.json kept in a dotfiles repository) is written
+// that is a link (a .zprofile kept in a dotfiles repository) is written
 // through to its target, which keeps its mode; a new file gets mode.
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	target := path

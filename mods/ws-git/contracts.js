@@ -28,4 +28,6 @@ export const KEYS = Object.freeze({
   wsSpaces: "ws.spaces",
   // When a project's repositories last changed (ws-git), so the sidebar checks again.
   composeChanged: "ws.compose.at",
+  // herdr-tools installs a mod started (env.js), so the others stay quiet: {machine: ms}.
+  installing: "herdr-tools.installing",
 });

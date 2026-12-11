@@ -19,9 +19,9 @@ type Check struct {
 	Detail string `json:"detail"`
 }
 
-// Doctor checks the installed release: Herdr's version, the CLIs and the API
-// they offer, the mods, layouts, links and the LSP packages.
-func Doctor(ctx context.Context, p Paths, herdrVersion func(context.Context) (string, error)) []Check {
+// Doctor checks the installed release: the CLIs and the API they offer, git,
+// the links, the login PATH and the LSP packages.
+func Doctor(ctx context.Context, p Paths) []Check {
 	var out []Check
 	add := func(name string, ok bool, format string, args ...any) {
 		out = append(out, Check{Name: name, OK: ok, Detail: fmt.Sprintf(format, args...)})
@@ -37,21 +37,6 @@ func Doctor(ctx context.Context, p Paths, herdrVersion func(context.Context) (st
 		return out
 	}
 	add("release", st.Version == rel.Version, "%s in %s", rel.Version, p.Data)
-
-	if st.HerdrHome != "" {
-		if herdrVersion == nil {
-			herdrVersion = HerdrAppVersion
-		}
-		hv, err := herdrVersion(ctx)
-		switch {
-		case err != nil:
-			add("herdr", false, "%v", err)
-		case !contains(rel.Herdr, hv):
-			add("herdr", false, "Herdr %s; this release is made for %s", hv, strings.Join(rel.Herdr, ", "))
-		default:
-			add("herdr", true, "Herdr %s", hv)
-		}
-	}
 
 	for _, cli := range []struct{ name, args string }{{"ws", "version -json"}, {"herdr-agents", "version"}} {
 		bin := filepath.Join(p.Current(), "bin", cli.name)
@@ -79,33 +64,13 @@ func Doctor(ctx context.Context, p Paths, herdrVersion func(context.Context) (st
 		add("rg", true, "%s", strings.SplitN(string(raw), "\n", 2)[0])
 	}
 
-	if st.HerdrHome != "" {
-		p.HerdrHome = st.HerdrHome
-	}
-	for _, m := range st.Mods {
-		dir := filepath.Join(p.mods(), m)
-		mk, _ := readMarker(dir)
-		owned, why := modOwned(dir)
-		switch {
-		case !owned:
-			add("mod "+m, false, "%s %s", dir, why)
-		case mk.Version != rel.Version:
-			add("mod "+m, false, "%s is from %s, the release is %s: run herdr-tools install again", dir, mk.Version, rel.Version)
-		default:
-			add("mod "+m, true, "%s", dir)
-		}
-	}
-	for l, sum := range st.Layouts {
-		path := filepath.Join(p.layouts(), l)
-		cur, err := fileSHA256(path)
-		switch {
-		case err != nil:
-			add("layout "+l, false, "%s: %v", path, err)
-		case cur != sum:
-			add("layout "+l, true, "%s (changed by you; an install will refuse to replace it)", path)
-		default:
-			add("layout "+l, true, "%s", path)
-		}
+	switch git, err := exec.LookPath("git"); {
+	case err != nil:
+		add("git", false, "no git on PATH: install git, or install herdr-tools again (it brings git to a Mac without one)")
+	case p.ours(git):
+		add("git", true, "%s: the git of herdr-tools", git)
+	default:
+		add("git", true, "%s", git)
 	}
 	for _, link := range st.Links {
 		target, err := os.Readlink(link)
@@ -114,6 +79,15 @@ func Doctor(ctx context.Context, p Paths, herdrVersion func(context.Context) (st
 			ok = false
 		}
 		add("link "+filepath.Base(link), ok, "%s -> %s", link, target)
+	}
+	if login, err := ReadLogin(ctx); err != nil {
+		add("login PATH", false, "%v", err)
+	} else if login.Path != "" {
+		if indexOf(filepath.SplitList(login.Path), p.BinDir) >= 0 {
+			add("login PATH", true, "has %s", p.BinDir)
+		} else {
+			add("login PATH", false, "lacks %s: install herdr-tools again, or add it to your shell's profile", p.BinDir)
+		}
 	}
 	pkgs, err := ListPackages(p)
 	if err != nil {

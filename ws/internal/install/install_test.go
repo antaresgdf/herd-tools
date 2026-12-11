@@ -35,80 +35,65 @@ func read(t *testing.T, path string) string {
 	return string(b)
 }
 
-// testPaths is a Herdr home as Herdr leaves it after its first start: keys.json and installed.json.
+// testPaths are folders in a temporary home.
 func testPaths(t *testing.T) Paths {
 	base := t.TempDir()
-	p := Paths{Data: filepath.Join(base, "data", "herdr-tools"), State: filepath.Join(base, "state", "herdr-tools"),
-		HerdrHome: filepath.Join(base, "herdr"), BinDir: filepath.Join(base, "bin")}
-	write(t, p.keysFile(), `{"global": {"cmd-q": "app.quit"}}`, 0o644)
-	write(t, filepath.Join(p.HerdrHome, "installed.json"), `{}`, 0o644)
-	return p
+	return Paths{Home: filepath.Join(base, "home"), Data: filepath.Join(base, "data", "herdr-tools"),
+		State: filepath.Join(base, "state", "herdr-tools"), BinDir: filepath.Join(base, "home", ".local", "bin")}
 }
 
-// release makes a release folder with mods, a layout and keys.
-func release(t *testing.T, version string, mods ...string) string {
+// release makes a release folder; withGit gives it the bin/git of a macOS release.
+func release(t *testing.T, version string, withGit bool) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "herdr-tools-"+version)
-	rel := Release{Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH, API: 1, Herdr: []string{"0.1.21"},
+	rel := Release{Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH, API: 1,
 		LSP: LSPIndex{Node: "node", Packages: map[string]Package{"node": {ID: "node-1", File: "node.tar.gz"}}}}
 	data, _ := json.Marshal(rel)
 	write(t, filepath.Join(dir, "release.json"), string(data), 0o644)
-	for _, cli := range []string{"ws", "herdr-agents", "herdr-tools", "rg"} {
+	clis := []string{"ws", "herdr-agents", "herdr-tools", "rg"}
+	if withGit {
+		clis = append(clis, "git")
+	}
+	for _, cli := range clis {
 		write(t, filepath.Join(dir, "bin", cli), "#!/bin/sh\necho "+cli+" "+version+"\n", 0o755)
 	}
-	for _, m := range mods {
-		write(t, filepath.Join(dir, "herdr", "mods", m, "main.js"), "// "+m+" "+version+"\n", 0o644)
-	}
-	write(t, filepath.Join(dir, "herdr", "layouts", "ws.json"), `{"title":"`+version+`"}`, 0o644)
-	write(t, filepath.Join(dir, "herdr", "keys.json"), `{"global": {"cmd-1": "code.one"}}`, 0o644)
 	return dir
+}
+
+// login is a zsh whose login PATH is path.
+func login(path string) func(context.Context) (Login, error) {
+	return func(context.Context) (Login, error) { return Login{Shell: "/bin/zsh", Path: path}, nil }
 }
 
 func opts(p Paths, from string) Options {
 	return Options{From: from, Source: "/dist", Paths: p,
-		HerdrVersion: func(context.Context) (string, error) { return "0.1.21", nil },
-		StopDaemon:   func(context.Context) error { return nil }}
+		HasGit:     func() bool { return true },
+		Login:      login(p.BinDir + ":/usr/bin:/bin"),
+		StopDaemon: func(context.Context) error { return nil }}
 }
 
-func TestInstallPutsEverythingInPlaceAndRecordsIt(t *testing.T) {
+func TestInstallPutsTheReleaseInPlaceAndRecordsIt(t *testing.T) {
 	p := testPaths(t)
-	write(t, p.keysFile(), `{"global": {"cmd-q": "app.quit"}}`, 0o644)
-	if err := Install(context.Background(), opts(p, release(t, "1.0.0", "a", "b"))); err != nil {
+	if err := Install(context.Background(), opts(p, release(t, "1.0.0", false))); err != nil {
 		t.Fatal(err)
-	}
-	if got := read(t, filepath.Join(p.mods(), "a", "main.js")); got != "// a 1.0.0\n" {
-		t.Fatalf("mod a: %q", got)
-	}
-	if mk, ok := readMarker(filepath.Join(p.mods(), "b")); !ok || mk.Version != "1.0.0" {
-		t.Fatal("mod b has no marker")
-	}
-	if got := read(t, filepath.Join(p.layouts(), "ws.json")); !strings.Contains(got, "1.0.0") {
-		t.Fatalf("layout: %q", got)
-	}
-	if got := read(t, p.keysFile()); !strings.Contains(got, `"cmd-q": "app.quit"`) || !strings.Contains(got, `"cmd-1": "code.one"`) {
-		t.Fatalf("keys: %s", got)
 	}
 	if got := read(t, filepath.Join(p.BinDir, "ws")); got != "#!/bin/sh\necho ws 1.0.0\n" {
 		t.Fatalf("ws link: %q", got)
 	}
 	st, err := ReadState(p)
-	if err != nil || st.Version != "1.0.0" || st.Source != "/dist" || len(st.Mods) != 2 || st.Keys["global"]["cmd-1"] != `"code.one"` {
+	if err != nil || st.Version != "1.0.0" || st.Source != "/dist" || len(st.Links) != 2 || st.Profile != "" {
 		t.Fatalf("state: %+v %v", st, err)
 	}
-	if _, err := os.Stat(p.herdrStaging()); !os.IsNotExist(err) {
-		t.Fatal("the staging folder in Herdr's home must go")
+	if _, err := os.Stat(filepath.Join(p.Home, ".zprofile")); !os.IsNotExist(err) {
+		t.Fatal("a login PATH that has the bin folder needs no profile line")
 	}
 }
 
-func TestUpgradeKeepsThePreviousReleaseAndDropsGoneMods(t *testing.T) {
+func TestUpgradeKeepsThePreviousRelease(t *testing.T) {
 	p := testPaths(t)
 	ctx := context.Background()
 	for _, v := range []string{"1.0.0", "1.1.0", "1.2.0"} {
-		mods := []string{"a", "b"}
-		if v == "1.2.0" {
-			mods = []string{"a"}
-		}
-		if err := Install(ctx, opts(p, release(t, v, mods...))); err != nil {
+		if err := Install(ctx, opts(p, release(t, v, false))); err != nil {
 			t.Fatal(v, err)
 		}
 	}
@@ -120,15 +105,11 @@ func TestUpgradeKeepsThePreviousReleaseAndDropsGoneMods(t *testing.T) {
 	if strings.Join(names, ",") != "1.1.0,1.2.0" {
 		t.Fatalf("kept versions: %v", names)
 	}
-	if _, err := os.Stat(filepath.Join(p.mods(), "b")); !os.IsNotExist(err) {
-		t.Fatal("a mod the new release dropped must go")
-	}
-	st, _ := ReadState(p)
-	if st.Previous != "1.1.0" || st.Version != "1.2.0" {
+	if st, _ := ReadState(p); st.Previous != "1.1.0" || st.Version != "1.2.0" {
 		t.Fatalf("state: %+v", st)
 	}
 	// The same version again (a rebuilt development release) replaces it.
-	if err := Install(ctx, opts(p, release(t, "1.2.0", "a"))); err != nil {
+	if err := Install(ctx, opts(p, release(t, "1.2.0", false))); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := ReadState(p); st.Previous != "1.1.0" {
@@ -136,86 +117,138 @@ func TestUpgradeKeepsThePreviousReleaseAndDropsGoneMods(t *testing.T) {
 	}
 }
 
-func TestInstallRefusesNamesThatAreNotItsOwnAndChangesNothing(t *testing.T) {
+func TestInstallRefusesALinkNameThatIsNotItsOwnAndChangesNothing(t *testing.T) {
 	p := testPaths(t)
-	write(t, filepath.Join(p.mods(), "a", "main.js"), "// someone else's\n", 0o644)
-	write(t, filepath.Join(p.layouts(), "ws.json"), `{"mine": true}`, 0o644)
-	if err := os.MkdirAll(p.BinDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	write(t, filepath.Join(p.BinDir, "ws"), "an old binary", 0o755)
-	err := Install(context.Background(), opts(p, release(t, "1.0.0", "a")))
-	if err == nil {
-		t.Fatal("install must refuse")
-	}
-	for _, want := range []string{"mods/a not herdr-tools'", "ws.json exists", "bin/ws exists"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not name %q", err, want)
-		}
+	err := Install(context.Background(), opts(p, release(t, "1.0.0", false)))
+	if err == nil || !strings.Contains(err.Error(), "bin/ws exists") {
+		t.Fatalf("err = %v", err)
 	}
 	if _, err := os.Stat(p.Data); !os.IsNotExist(err) {
 		t.Fatal("a refused install must not create the data folder")
 	}
-	if read(t, filepath.Join(p.mods(), "a", "main.js")) != "// someone else's\n" {
-		t.Fatal("the person's mod changed")
-	}
 }
 
-func TestInstallAdoptsAnIdenticalLayout(t *testing.T) {
+func TestGitIsLinkedOnlyWhereTheComputerHasNoneAndGoesWhenItGetsOne(t *testing.T) {
 	p := testPaths(t)
-	rel := release(t, "1.0.0")
-	write(t, filepath.Join(p.layouts(), "ws.json"), read(t, filepath.Join(rel, "herdr", "layouts", "ws.json")), 0o644)
-	if err := Install(context.Background(), opts(p, rel)); err != nil {
+	ctx := context.Background()
+	git := filepath.Join(p.BinDir, "git")
+	o := opts(p, release(t, "1.0.0", true))
+	if err := Install(ctx, o); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Lstat(git); !os.IsNotExist(err) {
+		t.Fatal("a computer with its own git must keep using it")
+	}
+	o = opts(p, release(t, "1.1.0", true))
+	o.HasGit = func() bool { return false }
+	if err := Install(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, git); got != "#!/bin/sh\necho git 1.1.0\n" {
+		t.Fatalf("git link: %q", got)
+	}
+	// Apple's Command Line Tools came: the next install takes its link away.
+	var out bytes.Buffer
+	o = opts(p, release(t, "1.2.0", true))
+	o.Out = &out
+	if err := Install(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(git); !os.IsNotExist(err) {
+		t.Fatal("the git link must go once the computer has a git")
+	}
+	if !strings.Contains(out.String(), "removed "+git) {
+		t.Fatalf("output: %s", out.String())
+	}
+	// A release without git (Linux) never links one.
+	o = opts(p, release(t, "1.3.0", false))
+	o.HasGit = func() bool { return false }
+	if err := Install(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(git); !os.IsNotExist(err) {
+		t.Fatal("a release without git links none")
+	}
 }
 
-func TestInstallRefusesAnotherHerdrVersion(t *testing.T) {
+func TestTheProfileGetsTheBinFolderWhenTheLoginPathLacksItAndLosesItOnUninstall(t *testing.T) {
 	p := testPaths(t)
-	o := opts(p, release(t, "1.0.0", "a"))
-	o.HerdrVersion = func(context.Context) (string, error) { return "0.2.0", nil }
-	if err := Install(context.Background(), o); err == nil || !strings.Contains(err.Error(), "made for Herdr 0.1.21") {
-		t.Fatalf("err = %v", err)
+	ctx := context.Background()
+	profile := filepath.Join(p.Home, ".zprofile")
+	write(t, profile, "export EDITOR=vi", 0o600)
+	o := opts(p, release(t, "1.0.0", true))
+	o.HasGit = func() bool { return false }
+	o.Login = login("/usr/bin:/bin:" + p.BinDir) // git linked, but /usr/bin/git comes first
+	if err := Install(ctx, o); err != nil {
+		t.Fatal(err)
 	}
-	o.BinOnly = true // a machine without Herdr gets the CLIs whatever its Herdr
+	want := "export EDITOR=vi\n\n" + profileStart + "\nexport PATH=\"$HOME/.local/bin\":\"$PATH\"\n" + profileEnd + "\n"
+	if got := read(t, profile); got != want {
+		t.Fatalf("profile:\n%s", got)
+	}
+	if info, _ := os.Stat(profile); info.Mode().Perm() != 0o600 {
+		t.Fatalf("the profile's mode changed: %v", info.Mode())
+	}
+	// Installing again adds nothing.
+	o = opts(p, release(t, "1.1.0", true))
+	o.HasGit = func() bool { return false }
+	o.Login = login("/usr/bin:/bin")
+	if err := Install(ctx, o); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, profile); got != want {
+		t.Fatalf("a second install changed the profile:\n%s", got)
+	}
+	if st, _ := ReadState(p); st.Profile != profile {
+		t.Fatalf("state: %+v", st)
+	}
+	if err := Uninstall(ctx, p, io.Discard, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, profile); got != "export EDITOR=vi\n" {
+		t.Fatalf("uninstall left the profile as:\n%q", got)
+	}
+}
+
+func TestFishGetsANoteNotAnEdit(t *testing.T) {
+	p := testPaths(t)
+	var out bytes.Buffer
+	o := opts(p, release(t, "1.0.0", false))
+	o.Login = func(context.Context) (Login, error) { return Login{Shell: "/opt/homebrew/bin/fish"}, nil }
+	o.Out = &out
 	if err := Install(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(p.mods(), "a")); !os.IsNotExist(err) {
-		t.Fatal("-bin-only must not install mods")
+	if !strings.Contains(out.String(), "fish_add_path "+p.BinDir) {
+		t.Fatalf("output: %s", out.String())
 	}
 }
 
-func TestUninstallTakesAwayOnlyWhatIsStillItsOwn(t *testing.T) {
+func TestUninstallTakesAwayItsLinksAndLeavesOthers(t *testing.T) {
 	p := testPaths(t)
-	write(t, p.keysFile(), `{"global": {"cmd-q": "app.quit"}}`, 0o644)
-	if err := Install(context.Background(), opts(p, release(t, "1.0.0", "a", "b"))); err != nil {
+	if err := Install(context.Background(), opts(p, release(t, "1.0.0", false))); err != nil {
 		t.Fatal(err)
 	}
-	// The person took mod b over.
-	if err := os.Remove(filepath.Join(p.mods(), "b", marker)); err != nil {
+	// The person pointed herdr-tools at their own build.
+	link := filepath.Join(p.BinDir, "herdr-tools")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/opt/mine/herdr-tools", link); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
 	if err := Uninstall(context.Background(), p, &out, func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(p.mods(), "a")); !os.IsNotExist(err) {
-		t.Fatal("mod a must go")
-	}
-	if _, err := os.Stat(filepath.Join(p.mods(), "b")); err != nil {
-		t.Fatal("mod b is the person's now and must stay")
-	}
-	if got := read(t, p.keysFile()); strings.Contains(got, "code.one") || !strings.Contains(got, "app.quit") {
-		t.Fatalf("keys: %s", got)
-	}
-	for _, gone := range []string{p.Data, filepath.Join(p.BinDir, "ws"), filepath.Join(p.layouts(), "ws.json")} {
+	for _, gone := range []string{p.Data, filepath.Join(p.BinDir, "ws")} {
 		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
 			t.Errorf("%s must go", gone)
 		}
 	}
-	if !strings.Contains(out.String(), "kept "+filepath.Join(p.mods(), "b")) {
-		t.Fatalf("output: %s", out.String())
+	if _, err := os.Lstat(link); err != nil || !strings.Contains(out.String(), "kept "+link) {
+		t.Fatalf("the person's link must stay: %v %s", err, out.String())
 	}
 }
 
@@ -246,7 +279,7 @@ func tarGz(t *testing.T, path string, files map[string]string) string {
 func TestLSPPackagesInstallFromTheSourceAndAreChecked(t *testing.T) {
 	p := testPaths(t)
 	dist := t.TempDir()
-	rel := release(t, "1.0.0")
+	rel := release(t, "1.0.0", false)
 	nodeSum := tarGz(t, filepath.Join(dist, "node.tar.gz"), map[string]string{"bin/node": "#!/bin/sh\n"})
 	srvSum := tarGz(t, filepath.Join(dist, "srv.tar.gz"), map[string]string{"srv": "x", "bin/srv@../srv": ""})
 	var r Release
@@ -286,7 +319,7 @@ func TestLSPPackagesInstallFromTheSourceAndAreChecked(t *testing.T) {
 
 func TestNodeMissingIsNotInstalled(t *testing.T) {
 	p := testPaths(t)
-	if err := Install(context.Background(), opts(p, release(t, "1.0.0"))); err != nil {
+	if err := Install(context.Background(), opts(p, release(t, "1.0.0", false))); err != nil {
 		t.Fatal(err)
 	}
 	err := RunDaemonCLI(context.Background(), p, "ensure", io.Discard, io.Discard)
@@ -327,13 +360,18 @@ func TestPlatformNames(t *testing.T) {
 	}
 }
 
-func TestInstallOnSendsTheArchiveInChunksAndChecksIt(t *testing.T) {
+func TestInstallOnSendsTheArchiveFromTheSourceInChunksAndChecksIt(t *testing.T) {
+	p := testPaths(t)
 	dist := t.TempDir()
 	name := ArchiveName("1.0.0", "linux", "amd64")
 	payload := bytes.Repeat([]byte("x"), chunk+10)
 	write(t, filepath.Join(dist, name), string(payload), 0o644)
 	sum, _ := fileSHA256(filepath.Join(dist, name))
-	write(t, filepath.Join(dist, "SHA256SUMS"), fmt.Sprintf("%s  %s\n", sum, name), 0o644)
+	rel := release(t, "1.0.0", false)
+	write(t, filepath.Join(rel, SumsFile), fmt.Sprintf("%s  %s\n", sum, name), 0o644)
+	if err := Install(context.Background(), opts(p, rel)); err != nil {
+		t.Fatal(err)
+	}
 	var sent []int
 	var last []string
 	run := func(_ context.Context, machine string, stdin io.Reader, argv ...string) (string, error) {
@@ -350,18 +388,19 @@ func TestInstallOnSendsTheArchiveInChunksAndChecksIt(t *testing.T) {
 		last = argv
 		return "", nil
 	}
-	if err := InstallOn(context.Background(), run, "vps", dist, "1.0.0", io.Discard); err != nil {
+	st := State{Version: "1.0.0", Source: dist}
+	if err := InstallOn(context.Background(), run, "vps", p, st, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if len(sent) != 2 || sent[0] != chunk || sent[1] != 10 {
 		t.Fatalf("chunks: %v", sent)
 	}
-	if last[len(last)-3] != name || last[len(last)-2] != sum || last[len(last)-1] != "herdr-tools-1.0.0-linux-amd64" {
-		t.Fatalf("install script args: %v", last[len(last)-3:])
+	if got := strings.Join(last[len(last)-4:], " "); got != name+" "+sum+" herdr-tools-1.0.0-linux-amd64 " {
+		t.Fatalf("install script args: %q (a folder source stays here)", got)
 	}
-	write(t, filepath.Join(dist, "SHA256SUMS"), "deadbeef  "+name+"\n", 0o644)
-	if err := InstallOn(context.Background(), run, "vps", dist, "1.0.0", io.Discard); err == nil {
-		t.Fatal("an archive that does not match SHA256SUMS must not be sent")
+	write(t, filepath.Join(dist, name), "changed", 0o644)
+	if err := InstallOn(context.Background(), run, "vps", p, st, io.Discard); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Fatalf("an archive that does not match SHA256SUMS must not be sent: %v", err)
 	}
 }
 

@@ -83,12 +83,14 @@ func readSums(path string) (map[string]string, error) {
 	return sums, sc.Err()
 }
 
-// InstallOn installs the CLIs of the release (version) from a dist folder on
-// another machine: it sends the archive for that machine's platform, checks it
-// there, unpacks it and runs its herdr-tools install --bin-only.
-func InstallOn(ctx context.Context, run Runner, machine, dist, version string, out io.Writer) error {
-	if strings.HasPrefix(dist, "http://") || strings.HasPrefix(dist, "https://") {
-		return fmt.Errorf("installing on a machine needs a dist folder here, not %s", dist)
+// InstallOn installs the CLIs of the release in use on another machine: it
+// brings the archive for that machine's platform from the source the release
+// came from, checks it against the SHA256SUMS this release was checked
+// against, sends it there, checks it again, unpacks it and runs its
+// herdr-tools install. An https source is recorded there too, for its LSP packages.
+func InstallOn(ctx context.Context, run Runner, machine string, p Paths, st State, out io.Writer) error {
+	if st.Version == "" || st.Source == "" {
+		return fmt.Errorf("install herdr-tools here first")
 	}
 	uname, err := run(ctx, machine, nil, "uname", "-sm")
 	if err != nil {
@@ -98,24 +100,36 @@ func InstallOn(ctx context.Context, run Runner, machine, dist, version string, o
 	if err != nil {
 		return fmt.Errorf("%s: %w", machine, err)
 	}
-	name := ArchiveName(version, goos, goarch)
-	sums, err := readSums(filepath.Join(dist, "SHA256SUMS"))
+	name := ArchiveName(st.Version, goos, goarch)
+	sums, err := readSums(filepath.Join(p.Current(), SumsFile))
 	if err != nil {
-		return err
+		return fmt.Errorf("the release in use has no %s to check other machines' archives with: install it again: %w", SumsFile, err)
 	}
 	want, ok := sums[name]
 	if !ok {
-		return fmt.Errorf("%s has no %s", dist, name)
+		return fmt.Errorf("herdr-tools %s has no archive for %s/%s", st.Version, goos, goarch)
 	}
-	local := filepath.Join(dist, name)
+	tmp, err := newRunDir(p)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	local, err := fetch(ctx, st.Source, name, tmp)
+	if err != nil {
+		return err
+	}
 	if got, err := fileSHA256(local); err != nil || got != want {
-		return fmt.Errorf("%s does not match SHA256SUMS", local)
+		return fmt.Errorf("%s does not match %s", name, SumsFile)
 	}
 	f, err := os.Open(local)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	source := ""
+	if strings.HasPrefix(st.Source, "https://") {
+		source = st.Source
+	}
 
 	// The machine's own shell expands $HOME there.
 	const dir = `"$HOME/.cache/herdr-tools-install"`
@@ -146,10 +160,10 @@ data="${XDG_DATA_HOME:-$HOME/.local/share}/herdr-tools"
 mkdir -p "$data/staging"
 x=$(mktemp -d "$data/staging/unpack-XXXXXX")
 tar -xzf "$0" -C "$x"
-"$x/$2/bin/herdr-tools" install --bin-only --from "$x/$2"
+if [ -n "$3" ]; then "$x/$2/bin/herdr-tools" install -from "$x/$2" -source "$3"; else "$x/$2/bin/herdr-tools" install -from "$x/$2"; fi
 rm -rf "$x" "$d"`
 	top := strings.TrimSuffix(name, ".tar.gz")
-	res, err := run(ctx, machine, nil, "sh", "-c", script, name, want, top)
+	res, err := run(ctx, machine, nil, "sh", "-c", script, name, want, top, source)
 	if err != nil {
 		return err
 	}

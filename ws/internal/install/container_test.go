@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -74,16 +75,32 @@ func containerRun(t *testing.T, dist, version, platform string) {
 		return got
 	}
 
-	// The remote install, as herdr-tools install -on runs it.
+	// The remote install, as herdr-tools install -on runs it: this computer's
+	// release in use, checked against SHA256SUMS, from the dist folder.
+	here := testPaths(t)
+	if err := os.MkdirAll(here.Current(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(here.Current(), SumsFile), []byte(readFileT(t, filepath.Join(dist, SumsFile))), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var log bytes.Buffer
-	if err := InstallOn(ctx, run, "container", dist, version, &log); err != nil {
+	if err := InstallOn(ctx, run, "container", here, State{Version: version, Source: dist}, &log); err != nil {
 		t.Fatalf("install on %s: %v\n%s", platform, err, log.String())
 	}
 	if got := sh(`$HOME/.local/bin/ws version -json`); !strings.Contains(got, `"version": "`+version+`"`) {
 		t.Fatalf("ws on %s: %s", platform, got)
 	}
-	if got := sh(`$HOME/.local/bin/herdr-tools doctor`); strings.Contains(got, "FAIL") {
-		t.Fatalf("doctor on %s:\n%s", platform, got)
+	// git is the system's on Linux, and this image has none: every other check must pass.
+	got, _ := run(ctx, "", nil, "sh", "-c", `$HOME/.local/bin/herdr-tools doctor`)
+	for _, line := range strings.Split(got, "\n") {
+		if strings.HasPrefix(line, "FAIL") && !strings.HasPrefix(line, "FAIL git ") {
+			t.Fatalf("doctor on %s:\n%s", platform, got)
+		}
+	}
+	// The login shell (dash reads ~/.profile) has ~/.local/bin now.
+	if got := sh(`sh -lc 'echo "$PATH"'`); !strings.Contains(got, "/.local/bin") {
+		t.Fatalf("login PATH on %s: %q", platform, got)
 	}
 
 	// The mods' command, under Debian's /bin/sh (dash): a missing CLI is 127, an installed one runs.
@@ -102,7 +119,7 @@ func containerRun(t *testing.T, dist, version, platform string) {
 	}
 
 	// The Linux LSP packages: Node, the daemon on it, the native TypeScript and an npm server.
-	sh(`d=$(ls -d $HOME/.local/share/herdr-tools/versions/*) && $HOME/.local/bin/herdr-tools install -bin-only -from "$d" -source /dist`)
+	sh(`d=$(ls -d $HOME/.local/share/herdr-tools/versions/*) && $HOME/.local/bin/herdr-tools install -from "$d" -source /dist`)
 	sh(`$HOME/.local/bin/herdr-tools lsp install typescript bash-language-server`)
 	if got := sh(`$HOME/.local/bin/herdr-tools lsp ensure`); !strings.Contains(got, `"port"`) {
 		t.Fatalf("lsp ensure on %s: %q", platform, got)

@@ -4,14 +4,16 @@
 //   node tools/dist.mjs --all    darwin and linux, arm64 and amd64 (make dist)
 //
 // dist/ gets, per platform, the release archive herdr-tools-<version>-<os>-<arch>.tar.gz
-// (one folder: release.json, bin/, lspd/, herdr/), the LSP packages herdr-tools
-// installs on demand, SHA256SUMS and install.sh. Downloads and LSP packages are
-// cached in dist/.cache by what they are built from. Archives are reproducible
-// (ws/cmd/herdr-pack): the same inputs give the same bytes.
+// (one folder: release.json, bin/, lspd/, and on macOS git/ with bin/git that
+// runs it), the LSP packages herdr-tools installs on demand, and SHA256SUMS.
+// The mods, the layout and the keys are not in it: Herdr's gallery brings
+// them from the repository, and the mods install the release (shared/bootstrap.js).
+// Downloads and LSP packages are cached in dist/.cache by what they are built
+// from. Archives are reproducible (ws/cmd/herdr-pack): the same inputs give the same bytes.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -45,7 +47,7 @@ function run(cmd, args, options = {}) {
   execFileSync(cmd, args, { stdio: ["ignore", "inherit", "inherit"], ...options });
 }
 
-// The Herdr versions this release is made for: those the clones were made from.
+// The Herdr version the clones of its shipped mods were made from: one for all.
 export function herdrVersions(root = ROOT) {
   const { clones } = json(join(root, "tools", "clones.json"));
   const versions = new Set(clones.map((c) => json(join(root, "mods", c.to, "mod.json")).cloned_from?.version));
@@ -53,14 +55,6 @@ export function herdrVersions(root = ROOT) {
     throw new Error(`the clones come from different or unknown Herdr versions: ${[...versions].join(", ")}; run make sync-upstream`);
   }
   return [...versions];
-}
-
-// What goes into an installed mod: not tests, not the files Herdr writes for editors.
-export const shipped = (name) =>
-  !name.split("/").some((part) => part.startsWith(".")) && !name.endsWith(".test.js") && !name.endsWith(".d.ts") && basename(name) !== "jsconfig.json";
-
-function copyFiltered(src, dst) {
-  cpSync(src, dst, { recursive: true, filter: (path) => shipped(relative(src, path).split("\\").join("/") || "x") });
 }
 
 // A reproducible tar.gz of entries (relative to dir), written by herdr-pack.
@@ -92,12 +86,40 @@ function freshDir(dir) {
 }
 
 function buildGo(version, { os, arch }, binDir) {
-  for (const cmd of ["ws", "herdr-agents", "herdr-tools"]) {
-    run("go", ["build", "-trimpath", "-ldflags", `-s -w -X herdr-tools/ws/internal/version.Version=${version}`, "-o", join(binDir, cmd), `./cmd/${cmd}`], {
+  // bin/git runs the git in git/: macOS only (see gitFor).
+  const cmds = [["ws", "ws"], ["herdr-agents", "herdr-agents"], ["herdr-tools", "herdr-tools"], ...(os === "darwin" ? [["herdr-git", "git"]] : [])];
+  for (const [cmd, out] of cmds) {
+    run("go", ["build", "-trimpath", "-ldflags", `-s -w -X herdr-tools/ws/internal/version.Version=${version}`, "-o", join(binDir, out), `./cmd/${cmd}`], {
       cwd: join(ROOT, "ws"),
       env: { ...process.env, CGO_ENABLED: "0", GOOS: os, GOARCH: arch },
     });
   }
+}
+
+// keptGit says whether an entry of dugite-native's libexec/git-core stays:
+// git's own programs and mergetools, not Git Credential Manager (.NET:
+// its git-credential-manager*, assemblies, runtime libraries and locales).
+export const keptGit = (name) => (name.startsWith("git") && !name.startsWith("git-credential-manager")) || name === "mergetools" || name === "scalar";
+
+// gitFor puts dugite-native's git, without Git Credential Manager, into dir.
+async function gitFor(deps, { os, arch }, dir) {
+  const { url, version, files } = deps.git;
+  const { file, sha256: want } = files[`${os}-${arch}`];
+  const archive = await download(url.replace("{file}", file), join(CACHE, "downloads", file), want);
+  const tmp = freshDir(join(CACHE, "tmp", `git-${os}-${arch}`));
+  run("tar", ["-xzf", archive, "-C", tmp]);
+  mkdirSync(dir, { recursive: true });
+  for (const part of ["bin", "share"]) cpSync(join(tmp, part), join(dir, part), { recursive: true, verbatimSymlinks: true });
+  const core = join(tmp, "libexec", "git-core");
+  mkdirSync(join(dir, "libexec", "git-core"), { recursive: true });
+  for (const name of readdirSync(core).filter(keptGit)) {
+    cpSync(join(core, name), join(dir, "libexec", "git-core", name), { recursive: true, verbatimSymlinks: true });
+  }
+  writeFileSync(join(dir, "README"), `git ${version} for macOS from dugite-native (GitHub Desktop's portable build), unchanged,
+without Git Credential Manager. git is GPL-2.0: its source is at
+https://github.com/git/git/tree/v${version} and https://mirrors.edge.kernel.org/pub/software/scm/git/git-${version}.tar.xz,
+the build's at ${url.replace("{file}", "")}.
+`);
 }
 
 async function ripgrep(deps, { os, arch }, binDir) {
@@ -223,7 +245,7 @@ async function build(platforms) {
   const version = readFileSync(join(ROOT, "VERSION"), "utf8").trim();
   const deps = json(join(ROOT, "tools", "deps.json"));
   const { packages } = json(join(ROOT, "lspd", "packages.json"));
-  const herdr = herdrVersions();
+  const herdr = herdrVersions(); // refuses clones of different Herdr versions
   const api = Number(/const API = (\d+)/.exec(readFileSync(join(ROOT, "ws", "internal", "version", "version.go"), "utf8"))[1]);
   mkdirSync(DIST, { recursive: true });
   for (const name of readdirSync(DIST)) if (name !== ".cache") rmSync(join(DIST, name), { recursive: true, force: true });
@@ -245,28 +267,14 @@ async function build(platforms) {
     buildGo(version, plat, bin);
     await ripgrep(deps, plat, bin);
     cpSync(daemon, join(stage, "lspd"), { recursive: true });
-    mkdirSync(join(stage, "herdr", "mods"), { recursive: true });
-    for (const mod of readdirSync(join(ROOT, "mods"))) copyFiltered(join(ROOT, "mods", mod), join(stage, "herdr", "mods", mod));
-    cpSync(join(ROOT, "layouts"), join(stage, "herdr", "layouts"), { recursive: true });
-    copyFileSync(join(ROOT, "keys.json"), join(stage, "herdr", "keys.json"));
-    const release = { version, os: plat.os, arch: plat.arch, api, herdr, lsp };
+    if (plat.os === "darwin") await gitFor(deps, plat, join(stage, "git"));
+    const release = { version, os: plat.os, arch: plat.arch, api, lsp };
     writeFileSync(join(stage, "release.json"), `${JSON.stringify(release, null, 2)}\n`);
     tarGz(dirname(stage), join(DIST, `${top}.tar.gz`), [top]);
   }
 
   const archives = readdirSync(DIST).filter((n) => n.endsWith(".tar.gz")).sort();
   writeFileSync(join(DIST, "SHA256SUMS"), archives.map((n) => `${sha256(join(DIST, n))}  ${n}\n`).join(""));
-  // With a signing key, SHA256SUMS.sig lets install.sh prove where the release came from
-  // (HERDR_TOOLS_SIGNERS). The key is the publisher's: dist never makes one.
-  const key = process.env.HERDR_TOOLS_SIGNING_KEY;
-  if (key) {
-    run("ssh-keygen", ["-Y", "sign", "-f", key, "-n", "herdr-tools", join(DIST, "SHA256SUMS")]);
-    console.log("dist: SHA256SUMS signed (SHA256SUMS.sig)");
-  } else {
-    console.log("dist: SHA256SUMS not signed (set HERDR_TOOLS_SIGNING_KEY to an ssh private key to sign it)");
-  }
-  copyFileSync(join(ROOT, "install.sh"), join(DIST, "install.sh"));
-  chmodSync(join(DIST, "install.sh"), 0o755);
   console.log(`dist: ${archives.length} archives for herdr-tools ${version} (Herdr ${herdr.join(", ")})`);
 }
 

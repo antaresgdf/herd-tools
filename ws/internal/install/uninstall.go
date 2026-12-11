@@ -2,20 +2,16 @@ package install
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"strings"
-
-	"herdr-tools/ws/internal/keys"
 )
 
-// Uninstall takes away what the state says herdr-tools put here: its mods and
-// layouts that nobody changed, its key bindings that still hold its actions,
-// its CLI links and the data folder. It works in the Herdr home it installed
-// into. stop stops the language-server daemon first; nil uses StopDaemon.
+// Uninstall takes away what the state says herdr-tools put here: its links
+// in BinDir (the CLIs, and git where it linked one), its PATH lines in the
+// profile file, the data folder and the daemon's state. The mods, layout and
+// keys came in through Herdr's gallery and go the same way: deleting them.
+// stop stops the language-server daemon first; nil uses StopDaemon.
 func Uninstall(ctx context.Context, p Paths, out io.Writer, stop func(context.Context) error) error {
 	unlock, err := lock(p)
 	if err != nil {
@@ -35,65 +31,21 @@ func Uninstall(ctx context.Context, p Paths, out io.Writer, stop func(context.Co
 	if err := stop(ctx); err != nil {
 		return fmt.Errorf("stop the language-server daemon: %w", err)
 	}
-	if st.HerdrHome != "" {
-		p.HerdrHome = st.HerdrHome
-	}
-	var kept []string
-	for _, m := range st.Mods {
-		dir := filepath.Join(p.mods(), m)
-		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if ok, why := modOwned(dir); !ok {
-			kept = append(kept, fmt.Sprintf("%s (%s)", dir, why))
-			continue
-		}
-		if err := os.RemoveAll(dir); err != nil {
-			return err
-		}
-	}
-	for l, sum := range st.Layouts {
-		path := filepath.Join(p.layouts(), l)
-		cur, err := fileSHA256(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil || cur != sum {
-			kept = append(kept, path+" (you changed it)")
-			continue
-		}
-		if err := os.Remove(path); err != nil {
-			return err
-		}
-	}
-	if len(st.Keys) > 0 {
-		current, err := os.ReadFile(p.keysFile())
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if err == nil {
-			next, err := keys.Remove(current, st.Keys)
-			if err != nil {
-				return err
-			}
-			if string(next) != string(current) {
-				if err := writeFileAtomic(p.keysFile(), next, 0o644); err != nil {
-					return err
-				}
-			}
-		}
-	}
 	for _, link := range st.Links {
-		target, err := os.Readlink(link)
-		if err != nil {
+		if _, err := os.Lstat(link); err != nil {
 			continue
 		}
-		if strings.HasPrefix(target, p.Data+string(filepath.Separator)) {
-			if err := os.Remove(link); err != nil {
-				return err
-			}
-		} else {
-			kept = append(kept, link+" (points elsewhere now)")
+		if !p.ours(link) {
+			_, _ = fmt.Fprintf(out, "kept %s (points elsewhere now)\n", link)
+			continue
+		}
+		if err := os.Remove(link); err != nil {
+			return err
+		}
+	}
+	if st.Profile != "" {
+		if err := removeProfileBlock(st.Profile); err != nil {
+			return err
 		}
 	}
 	for _, dir := range []string{p.Data, p.State} {
@@ -105,9 +57,6 @@ func Uninstall(ctx context.Context, p Paths, out io.Writer, stop func(context.Co
 		}
 	}
 	_ = os.Remove(p.lockPath()) // ours, held until this returns; flock does not need the name
-	for _, k := range kept {
-		_, _ = fmt.Fprintf(out, "kept %s\n", k)
-	}
-	_, _ = fmt.Fprintf(out, "herdr-tools %s removed. If Herdr shows one of its layouts, switch layouts (ctrl-shift-l).\n", st.Version)
+	_, _ = fmt.Fprintf(out, "herdr-tools %s removed. Its mods and layout stay in Herdr: delete them there, after switching layouts (ctrl-shift-l).\n", st.Version)
 	return nil
 }

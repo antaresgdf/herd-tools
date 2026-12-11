@@ -1,7 +1,10 @@
 // Package install puts a herdr-tools release on this computer and takes it
-// away: the CLIs and the language-server daemon under the data folder, the
-// mods, layouts and keys in Herdr's home. It changes only what it put there
-// itself and refuses, before changing anything, when a name is taken.
+// away: the CLIs and the language-server daemon under the data folder, links
+// to them in ~/.local/bin, git where the computer has none, and ~/.local/bin
+// in the login shell's PATH when it lacks it. The mods, the layout and the
+// keys come into Herdr the way its gallery brings them, not from here. It
+// changes only what it put there itself and refuses, before changing
+// anything, when a name is taken.
 package install
 
 import (
@@ -12,13 +15,13 @@ import (
 
 // Paths are the folders a release goes to.
 type Paths struct {
-	Data      string // ${XDG_DATA_HOME:-~/.local/share}/herdr-tools
-	State     string // ${XDG_STATE_HOME:-~/.local/state}/herdr-tools: the daemon's state and log
-	HerdrHome string // ${HERDR_APP_HOME:-~/.config/herdr-app}
-	BinDir    string // ~/.local/bin: links to the CLIs people run themselves
+	Home   string // the person's home: where the login shell's profile files are
+	Data   string // ${XDG_DATA_HOME:-~/.local/share}/herdr-tools
+	State  string // ${XDG_STATE_HOME:-~/.local/state}/herdr-tools: the daemon's state and log
+	BinDir string // ~/.local/bin: links to the CLIs people run themselves
 }
 
-// DefaultPaths reads the environment as Herdr and the XDG spec do.
+// DefaultPaths reads the environment as the XDG spec does.
 func DefaultPaths() (Paths, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -32,18 +35,14 @@ func DefaultPaths() (Paths, error) {
 	if state == "" {
 		state = filepath.Join(home, ".local", "state")
 	}
-	herdr := os.Getenv("HERDR_APP_HOME")
-	if herdr == "" {
-		herdr = filepath.Join(home, ".config", "herdr-app")
-	}
-	if !filepath.IsAbs(data) || !filepath.IsAbs(state) || !filepath.IsAbs(herdr) {
-		return Paths{}, errors.New("XDG_DATA_HOME, XDG_STATE_HOME and HERDR_APP_HOME must be absolute paths")
+	if !filepath.IsAbs(data) || !filepath.IsAbs(state) {
+		return Paths{}, errors.New("XDG_DATA_HOME and XDG_STATE_HOME must be absolute paths")
 	}
 	return Paths{
-		Data:      filepath.Join(data, "herdr-tools"),
-		State:     filepath.Join(state, "herdr-tools"),
-		HerdrHome: herdr,
-		BinDir:    filepath.Join(home, ".local", "bin"),
+		Home:   home,
+		Data:   filepath.Join(data, "herdr-tools"),
+		State:  filepath.Join(state, "herdr-tools"),
+		BinDir: filepath.Join(home, ".local", "bin"),
 	}, nil
 }
 
@@ -60,15 +59,15 @@ func (p Paths) statePath() string { return filepath.Join(p.Data, "state.json") }
 func (p Paths) lockPath() string  { return filepath.Join(filepath.Dir(p.Data), ".herdr-tools.lock") }
 func (p Paths) staging() string   { return filepath.Join(p.Data, "staging") }
 
-func (p Paths) mods() string    { return filepath.Join(p.HerdrHome, "mods") }
-func (p Paths) layouts() string { return filepath.Join(p.HerdrHome, "layouts") }
-func (p Paths) keysFile() string {
-	return filepath.Join(p.HerdrHome, "keys.json")
+// ours says whether link is a link herdr-tools made: one into its data folder.
+func (p Paths) ours(link string) bool {
+	target, err := os.Readlink(link)
+	return err == nil && len(target) > len(p.Data) && target[:len(p.Data)+1] == p.Data+string(filepath.Separator)
 }
-
-// herdrStaging is on the same disk as the mods, so a staged mod moves in with
-// one rename. Herdr does not load anything from it.
-func (p Paths) herdrStaging() string { return filepath.Join(p.HerdrHome, ".herdr-tools-staging") }
 
 // LinkedCLIs are the CLIs linked into BinDir for people to run.
 var LinkedCLIs = []string{"ws", "herdr-tools"}
+
+// SumsFile is the SHA256SUMS a release was checked against, kept in its
+// folder: herdr-tools install -on checks other machines' archives with it.
+const SumsFile = "SHA256SUMS"

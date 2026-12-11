@@ -158,7 +158,7 @@ func InstallPackages(ctx context.Context, p Paths, names []string, out io.Writer
 			continue
 		}
 		if st.Source == "" {
-			return errors.New("no package source recorded: run install.sh again from a dist folder or URL")
+			return errors.New("no package source recorded: install herdr-tools again")
 		}
 		if err := installPackage(ctx, p, run, st.Source, pkg); err != nil {
 			return fmt.Errorf("%s: %w", n, err)

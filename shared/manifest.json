@@ -5,7 +5,9 @@
       "ui.js",
       "tools.js",
       "env.js",
-      "contracts.js"
+      "contracts.js",
+      "release.js",
+      "bootstrap.js"
     ],
     "ws-git": [
       "ui.js",
@@ -13,7 +15,9 @@
       "dialogs.js",
       "tools.js",
       "env.js",
-      "contracts.js"
+      "contracts.js",
+      "release.js",
+      "bootstrap.js"
     ],
     "herdr-agents": [
       "ui.js",
@@ -21,7 +25,9 @@
       "clone/clones.js",
       "tools.js",
       "env.js",
-      "contracts.js"
+      "contracts.js",
+      "release.js",
+      "bootstrap.js"
     ],
     "sheet-side-ws": [
       "clone/herdr.js",
@@ -31,7 +37,9 @@
       "tools.js",
       "env.js",
       "contracts.js",
-      "catalog.js"
+      "catalog.js",
+      "release.js",
+      "bootstrap.js"
     ],
     "sheet-tabs-ws": [
       "clone/herdr.js",

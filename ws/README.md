@@ -23,8 +23,8 @@ worktree): `git status` их не показывает. Чтобы делить�
 
 ## Установка
 
-`ws` приходит в релизе herdr-tools (см. [README](../README.md#установка)): установка кладёт его в
-`${XDG_DATA_HOME:-~/.local/share}/herdr-tools/current/bin/` и ссылку в `~/.local/bin/ws`.
+`ws` приходит в релизе herdr-tools, который ставят моды (см. [README](../README.md#установка)): он лежит в
+`${XDG_DATA_HOME:-~/.local/share}/herdr-tools/current/bin/`, ссылка — в `~/.local/bin/ws`.
 
 ## Конфиг проекта `.ws.json`
 
@@ -132,7 +132,7 @@ ws -C ~/Work/prj init -create multi -clone URL -clone URL -new tools -first-comm
 - `-tasks keep` — задачи хранят worktree до своего удаления; `ws check` показывает их как `retired`.
 - `-tasks remove` — worktree удаляются сейчас; отказ, если хоть в одном есть изменения или незапушенные
   коммиты. Ветка задачи с коммитами остаётся в клоне.
-- `-trash` — папка клона уходит в Корзину (`/usr/bin/trash` на macOS, `gio trash` на Linux). Отказ, пока
+- `-trash` — папка клона уходит в Корзину (macOS — через Foundation, как Finder; Linux — по спецификации freedesktop.org, как файловые менеджеры). Отказ, пока
   задачи хранят worktree, в клоне есть изменения, stash или коммиты локальных веток, которых нет ни на одном remote.
 
 ## Агенты и сообщения коммитов
@@ -201,7 +201,7 @@ Herdr), без инструментов и без сохранения сесс�
 | `ws branches -r REPO` | Origin и ветки, локальные и удалённые: upstream, ↑/↓, где checkout. `--json`: `{repo, origin, branches}` |
 | `ws switch -r REPO BRANCH` | Переключает основной клон проекта; `origin/x` создаёт локальную `x` с upstream. Отказывает при изменениях в tracked-файлах и в задаче: задача — одна ветка во всех репо |
 | `ws tags -r REPO` | Теги, новые первыми. `--json` |
-| `ws trash PATH...` | Переносит пути в Корзину системы (macOS `/usr/bin/trash`, Linux `gio trash`) |
+| `ws trash PATH...` | Переносит пути в Корзину системы (macOS — Foundation через `osascript`, Linux — спецификация freedesktop.org, без `gio`) |
 | `ws version [-json]` | Версия и API, которое `ws` даёт модам |
 | `ws tag -r REPO -m MSG NAME [COMMIT]` | Аннотированный тег. `-push NAME` — отправить один тег на origin; `-d [-remote] NAME` — удалить (с `-remote` сначала на origin) |
 
@@ -251,10 +251,10 @@ make build  # ws, herdr-agents и herdr-tools в bin/ для этого комп
 
 | Команда | Что делает |
 |---|---|
-| `herdr-tools install -from DIR [-source DIST\|URL] [-bin-only]` | Ставит релиз из папки (так делает `install.sh`). Сначала проверяет версию Herdr и чужие моды, layout и ссылки с теми же именами; при проблеме ничего не меняет. `-bin-only` — только CLI, без модов (машина без Herdr) |
-| `herdr-tools install -on MACHINE` | CLI на машину из `hc machine ls`: архив её платформы частями через `hc exec`, сверка SHA-256 там, `install -bin-only` |
+| `herdr-tools install -from DIR [-source DIST\|URL]` | Ставит релиз из папки (так делает скрипт установки модов, `shared/bootstrap.js`): ссылки в `~/.local/bin`, `git` на Mac без своего, `~/.local/bin` в `PATH` login shell, если его там нет. Чужой файл с тем же именем в `~/.local/bin` — отказ без изменений |
+| `herdr-tools install -on MACHINE` | Релиз в работе на машину из `hc machine ls`: архив её платформы из источника релиза, сверка по его `SHA256SUMS` здесь и там, передача частями через `hc exec`, там — `install` |
 | `herdr-tools doctor [-json]` | Проверка установки; код 1 при проблеме |
-| `herdr-tools uninstall` | Убирает моды со своей меткой, свой layout, свои клавиши (если вы их не меняли), ссылки и папку данных |
+| `herdr-tools uninstall` | Убирает свои ссылки, свои строки в профиле login shell и папку данных; моды и layout удаляют в Herdr |
 | `herdr-tools lsp ensure\|stop\|status` | Демон языковых серверов на Node из пакетов |
 | `herdr-tools lsp install NAME...` | Пакеты LSP из источника релиза со сверкой SHA-256; Node приходит с первым |
 | `herdr-tools lsp ls` | Пакеты релиза и установлены ли они |

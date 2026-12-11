@@ -1,7 +1,7 @@
 .PHONY: all lint test build
 
 # Releases come from make dist in the repository root (tools/dist.mjs);
-# install.sh installs them. build is for trying the CLIs here.
+# The mods install them (shared/bootstrap.js). build is for trying the CLIs here.
 
 all: lint test
 

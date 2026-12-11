@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { arMember, herdrVersions, npmArch, packageEntry, PLATFORMS, shipped } from "./dist.mjs";
+import { arMember, herdrVersions, keptGit, npmArch, packageEntry, PLATFORMS } from "./dist.mjs";
 
-test("a release ships mod files, not tests or the files Herdr writes for editors", () => {
-  for (const name of ["main.js", "lib/text.js", "icons/x.svg", "mod.json"]) assert.ok(shipped(name), name);
-  for (const name of ["lib.test.js", "gpui-kit.d.ts", "jsconfig.json", ".DS_Store", "lib/.hidden/x.js"]) assert.ok(!shipped(name), name);
+test("the macOS git keeps git's programs and drops Git Credential Manager", () => {
+  for (const name of ["git", "git-remote-https", "git-lfs", "git-credential-store", "mergetools", "scalar"]) assert.ok(keptGit(name), name);
+  for (const name of ["git-credential-manager", "git-credential-manager.dll", "Avalonia.Base.dll", "libcoreclr.dylib", "createdump", "de", "NOTICE", "uninstall.sh"]) {
+    assert.ok(!keptGit(name), name);
+  }
 });
 
 test("releases are built for darwin and linux, arm64 and amd64, with npm's names", () => {

@@ -1,5 +1,5 @@
 {
-  "// why": "Programs a release ships that are not built here, pinned with the SHA-256 their makers publish (ripgrep: the release's .sha256 files; Node: SHASUMS256.txt). tools/dist.mjs downloads them once into dist/.cache and refuses a file whose SHA-256 differs. libatomic: Node's Linux build loads libatomic.so.1, which minimal systems lack; the Node package carries Debian's (GCC runtime library exception), checked by the SHA-256 apt publishes.",
+  "// why": "Programs a release ships that are not built here, pinned with the SHA-256 their makers publish (ripgrep: the release's .sha256 files; Node: SHASUMS256.txt). tools/dist.mjs downloads them once into dist/.cache and refuses a file whose SHA-256 differs. libatomic: Node's Linux build loads libatomic.so.1, which minimal systems lack; the Node package carries Debian's (GCC runtime library exception), checked by the SHA-256 apt publishes. git: dugite-native, GitHub Desktop's portable git for macOS (Apple's comes only with Xcode's Command Line Tools), pinned with the .sha256 files of its release; dist drops its Git Credential Manager (.NET, 112 MB). Linux uses the system's git: dugite's Linux build needs glibc 2.34 and the system's libcurl anyway.",
   "ripgrep": {
     "version": "16.0.0",
     "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/{file}",
@@ -55,6 +55,20 @@
       "linux-amd64": {
         "file": "libatomic1_14.2.0-19_amd64.deb",
         "sha256": "212b399aae2f7299203d261a57e49372e09565a9a5ea971905f94a3960366c05"
+      }
+    }
+  },
+  "git": {
+    "version": "2.56.1",
+    "url": "https://github.com/desktop/dugite-native/releases/download/v2.56.1/{file}",
+    "files": {
+      "darwin-arm64": {
+        "file": "dugite-native-v2.56.1-238326e-macOS-arm64.tar.gz",
+        "sha256": "a882ec6882416b57d212a22bac845ae27944f96cf73453a864f6a12c17863a79"
+      },
+      "darwin-amd64": {
+        "file": "dugite-native-v2.56.1-238326e-macOS-x64.tar.gz",
+        "sha256": "3fdb0c2f102fe0273d64b5d5fb77315c19f2b4648a154593723cb9ed98f2bc7d"
       }
     }
   }

@@ -21,10 +21,9 @@ import (
 const usage = `usage: herdr-tools <command> [flags]
 
 commands:
-  install -from DIR [-source DIST|URL] [-bin-only]
-                        install the release in DIR (install.sh runs this)
-  install -on MACHINE [-source DIST]
-                        install the CLIs on a machine of hc machine ls
+  install -from DIR [-source DIST|URL]
+                        install the release in DIR (the mods' install script runs this)
+  install -on MACHINE   install the release in use on a machine of hc machine ls
   doctor [-json]        check the installed release
   uninstall             remove what herdr-tools installed
   lsp ensure|stop|status
@@ -129,9 +128,8 @@ func (c *cli) usageError(msg string) error {
 func (c *cli) install(args []string) error {
 	fs := c.flags("install")
 	from := fs.String("from", "", "the release folder to install")
-	source := fs.String("source", "", "the dist folder or URL it came from (LSP packages and machines are installed from it)")
-	binOnly := fs.Bool("bin-only", false, "install the CLIs only: a machine that runs commands for a Herdr elsewhere")
-	on := fs.String("on", "", "install the CLIs on this machine (hc machine ls)")
+	source := fs.String("source", "", "the dist folder or URL it came from (LSP packages and other machines' archives come from it)")
+	on := fs.String("on", "", "install the release in use on this machine (hc machine ls)")
 	if err := c.parse(fs, args); err != nil {
 		return err
 	}
@@ -139,21 +137,14 @@ func (c *cli) install(args []string) error {
 		return c.usageError("install takes flags only")
 	}
 	if *on != "" {
-		if *from != "" || *binOnly {
-			return c.usageError("-on goes with -source only")
+		if *from != "" || *source != "" {
+			return c.usageError("-on takes no other flags: it installs the release in use, from where it came")
 		}
-		dist := *source
 		st, err := install.ReadState(c.paths)
 		if err != nil {
 			return err
 		}
-		if dist == "" {
-			dist = st.Source
-		}
-		if dist == "" || st.Version == "" {
-			return errors.New("install herdr-tools here first, from a dist folder")
-		}
-		return install.InstallOn(c.ctx, install.HC, *on, dist, st.Version, c.stdout)
+		return install.InstallOn(c.ctx, install.HC, *on, c.paths, st, c.stdout)
 	}
 	if *from == "" {
 		return c.usageError("name the release folder with -from")
@@ -166,7 +157,7 @@ func (c *cli) install(args []string) error {
 		}
 		src = abs
 	}
-	return install.Install(c.ctx, install.Options{From: *from, Source: src, BinOnly: *binOnly, Paths: c.paths, Out: c.stdout})
+	return install.Install(c.ctx, install.Options{From: *from, Source: src, Paths: c.paths, Out: c.stdout})
 }
 
 func isURL(s string) bool {
@@ -179,7 +170,7 @@ func (c *cli) doctor(args []string) error {
 	if err := c.parse(fs, args); err != nil {
 		return err
 	}
-	checks := install.Doctor(c.ctx, c.paths, nil)
+	checks := install.Doctor(c.ctx, c.paths)
 	if *asJSON {
 		if err := json.NewEncoder(c.stdout).Encode(checks); err != nil {
 			return err

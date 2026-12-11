@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { API, NOT_FOUND, apiProblem, notInstalledMessage, toolCommand } from "./tools.js";
+import { API, NOT_FOUND, apiProblem, lastLine, toolCommand } from "./tools.js";
 
 test("toolCommand runs the CLI from herdr-tools' data folder with the machine's own shell", () => {
   const [cmd, argv] = toolCommand("ws", ["-C", "/w", "status"]);
@@ -31,16 +31,35 @@ test("the command finds the release through ~/.local/bin/herdr-tools, whatever X
   assert.equal(ran.stdout, "a b|$HOME|");
 });
 
-test("apiProblem accepts the API these mods need and names every other answer", () => {
-  const ok = { code: 0, stdout: JSON.stringify({ version: "0.2.0", api: API }), stderr: "" };
-  assert.equal(apiProblem("ws", null, ok), null);
-  assert.match(apiProblem("ws", "vps", { code: NOT_FOUND, stdout: "", stderr: "" }), /not installed on vps: run herdr-tools install -on vps/);
-  assert.match(apiProblem("ws", null, { code: 0, stdout: JSON.stringify({ version: "0.1.0", api: API + 1 }), stderr: "" }), new RegExp(`offers API ${API + 1}, these mods need ${API}`));
-  assert.match(apiProblem("ws", null, { code: 2, stdout: "", stderr: "ws: unknown command \"version\"\n" }), /unknown command/);
-  assert.match(apiProblem("ws", null, { code: 0, stdout: "ws dev", stderr: "" }), /no JSON/);
+test("the CLIs run with ~/.local/bin first in PATH, where a Mac without git gets herdr-tools' git", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-tools-home-"));
+  const bin = join(home, "data", "current", "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "herdr-tools"), "#!/bin/sh\n", { mode: 0o755 });
+  writeFileSync(join(bin, "ws"), '#!/bin/sh\nprintf "%s" "$PATH"\n', { mode: 0o755 });
+  mkdirSync(join(home, ".local", "bin"), { recursive: true });
+  symlinkSync(join(bin, "herdr-tools"), join(home, ".local", "bin", "herdr-tools"));
+  const [cmd, argv] = toolCommand("ws", []);
+  const ran = spawnSync(cmd, argv, { env: { PATH: "/usr/bin:/bin", HOME: home }, encoding: "utf8" });
+  assert.equal(ran.stdout, `${home}/.local/bin:/usr/bin:/bin`);
 });
 
-test("notInstalledMessage says what to run here or for a machine", () => {
-  assert.match(notInstalledMessage("rg", null), /install\.sh/);
-  assert.match(notInstalledMessage("rg", "vps"), /herdr-tools install -on vps/);
+test("apiProblem accepts the API these mods need and says when an install sets the rest right", () => {
+  const ok = { code: 0, stdout: JSON.stringify({ version: "0.2.0", api: API }), stderr: "" };
+  assert.equal(apiProblem("ws", null, ok), null);
+  const missing = apiProblem("ws", "vps", { code: NOT_FOUND, stdout: "", stderr: "" });
+  assert.equal(missing.install, true);
+  assert.match(missing.message, /not installed on vps/);
+  const other = apiProblem("ws", null, { code: 0, stdout: JSON.stringify({ version: "0.1.0", api: API + 1 }), stderr: "" });
+  assert.equal(other.install, true);
+  assert.match(other.message, new RegExp(`offers API ${API + 1}, these mods need ${API}`));
+  const failed = apiProblem("ws", null, { code: 2, stdout: "", stderr: "ws: unknown command \"version\"\n" });
+  assert.equal(failed.install, false, "a CLI that runs and fails is not fixed by installing it again");
+  assert.match(failed.message, /unknown command/);
+  assert.equal(apiProblem("ws", null, { code: 0, stdout: "ws dev", stderr: "" }).install, true);
+});
+
+test("lastLine is the last line a failed run printed", () => {
+  assert.equal(lastLine({ code: 1, stdout: "", stderr: "a\nherdr-tools: no archive\n" }), "herdr-tools: no archive");
+  assert.equal(lastLine({ code: 7, stdout: "", stderr: "" }), "exit code 7");
 });
