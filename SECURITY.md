@@ -34,8 +34,10 @@ The mods run inside Herdr with your rights. Read this before you add the layout.
   (commits, branches, removed worktrees).
 
 **Credentials.** `herdr-agents` reads the Claude Code sign-in (macOS Keychain item `Claude Code-credentials`,
-on Linux `~/.claude/.credentials.json`) and the Codex sign-in (`~/.codex/auth.json`). It sends these tokens
-only to `api.anthropic.com` and `chatgpt.com`, to read the plan limits. It never refreshes or writes them, and
+on Linux `~/.claude/.credentials.json`), the Codex sign-in (`~/.codex/auth.json`) and OpenCode's sign-ins for
+OpenCode Go and the GLM Coding Plan (`~/.local/share/opencode/opencode.db`, opened read-only, or `auth.json`).
+It sends each token only to its own provider — `api.anthropic.com`, `chatgpt.com`, `opencode.ai`, `api.z.ai`
+or `open.bigmodel.cn` — to read the plan limits. It never refreshes or writes them, and
 it does not send an expired token.
 
 **Network.**
@@ -43,7 +45,7 @@ it does not send an expired token.
 | Destination | Why |
 |---|---|
 | `github.com` (Releases) | the release and the on-demand packages (language servers, diagram renderer) |
-| `api.anthropic.com`, `chatgpt.com` | plan limits |
+| `api.anthropic.com`, `chatgpt.com`, `opencode.ai`, `api.z.ai`, `open.bigmodel.cn` | plan limits |
 | `raw.githubusercontent.com` | model prices (LiteLLM table), once a day |
 | your git remotes | fetch, pull, push, `ws repo origin` checks |
 | the commit agent's provider | `ws message` (**✦ Generate**) sends the staged diff, up to 60 KB |

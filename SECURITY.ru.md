@@ -36,8 +36,10 @@
   (коммиты, ветки, удалённые worktree).
 
 **Учётные данные.** `herdr-agents` читает вход Claude Code (элемент Keychain macOS `Claude Code-credentials`,
-на Linux `~/.claude/.credentials.json`) и вход Codex (`~/.codex/auth.json`). Эти токены он отправляет
-только в `api.anthropic.com` и `chatgpt.com`, чтобы прочитать лимиты плана. Он никогда их не обновляет и не
+на Linux `~/.claude/.credentials.json`), вход Codex (`~/.codex/auth.json`) и входы OpenCode для OpenCode Go и
+GLM Coding Plan (`~/.local/share/opencode/opencode.db`, открытая только на чтение, или `auth.json`). Каждый токен
+он отправляет только своему провайдеру — `api.anthropic.com`, `chatgpt.com`, `opencode.ai`, `api.z.ai` или
+`open.bigmodel.cn`, — чтобы прочитать лимиты плана. Он никогда их не обновляет и не
 записывает и не отправляет просроченный токен.
 
 **Сеть.**
@@ -45,7 +47,7 @@
 | Куда | Зачем |
 |---|---|
 | `github.com` (Releases) | релиз и пакеты по требованию (языковые серверы, рендерер диаграмм) |
-| `api.anthropic.com`, `chatgpt.com` | лимиты плана |
+| `api.anthropic.com`, `chatgpt.com`, `opencode.ai`, `api.z.ai`, `open.bigmodel.cn` | лимиты плана |
 | `raw.githubusercontent.com` | цены моделей (таблица LiteLLM), раз в день |
 | ваши git-remote | fetch, pull, push, проверки `ws repo origin` |
 | провайдер агента для коммитов | `ws message` (**✦ Generate**) отправляет staged-diff, до 60 КБ |

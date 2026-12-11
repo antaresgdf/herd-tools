@@ -6,6 +6,24 @@ version without a section here, and the GitHub release takes its notes from that
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-11
+
+### Added
+
+- Plan limits of OpenCode: OpenCode Go (`5h`, `7d`, month) and the GLM Coding Plan of z.ai or BigModel (`5h`, `7d`,
+  MCP), read with the sign-ins OpenCode keeps in `opencode.db` (or `auth.json`), read-only.
+- `herdr-agents limits detect`: the agents `herdr-agents` can ask and whether each keeps a sign-in with plan limits
+  here, without the network.
+
+### Changed
+
+- The Limits block shows the agents signed in on this computer instead of Claude Code and Codex always. A
+  switch in **Agents settings → Usage** turns an agent on or off; only a switch that differs from the sign-in is
+  saved, in `agents.limits.settings` (the choices in `agents.usage` are not read: they named every provider).
+  An agent without a plan that has limits is left out of the block. Names, icons and chart colors come from
+  Herdr's agents, not a list in the mod.
+- `herdr-agents limits` needs `-providers`; the CLIs offer API 7.
+
 ## [0.7.0] - 2026-12-11
 
 ### Added
@@ -65,6 +83,7 @@ The first public release: herdr-tools as a Herdr gallery entry.
 - The code editor: files as Herdr tabs, search, Quick Open, language servers on demand.
 - Agents settings, plan limits of Claude Code and Codex, the agent activity dashboard.
 
-[Unreleased]: https://github.com/antaresgdf/herdr-tools/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/antaresgdf/herdr-tools/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/antaresgdf/herdr-tools/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/antaresgdf/herdr-tools/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/antaresgdf/herdr-tools/releases/tag/v0.6.0

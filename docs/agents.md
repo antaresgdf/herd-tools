@@ -2,8 +2,8 @@
 
 **English** | [Русский](agents.ru.md)
 
-Agents in Herdr: which agents the **+** menu offers, Herdr's skills for them, the plan limits of Claude Code and
-Codex, an activity dashboard. The `herdr-agents` CLI from [`ws`](../ws/README.md) provides the data; the mod shows it.
+Agents in Herdr: which agents the **+** menu offers, Herdr's skills for them, the plan limits of the coding
+agents (Claude Code, Codex, OpenCode), an activity dashboard. The `herdr-agents` CLI from [`ws`](../ws/README.md) provides the data; the mod shows it.
 
 ## What you see
 
@@ -18,7 +18,10 @@ Codex, an activity dashboard. The `herdr-agents` CLI from [`ws`](../ws/README.md
     `hc --skill`, so it does not go stale. States: Installed, Outdated (an old Herdr copy), Not installed,
     Not Herdr's (someone else's, including any link: replaced only after confirmation, a folder goes to the Trash,
     a link is deleted). An action's error stays under the skill's row until the next action.
-  - *Usage*: which limits to show and how often to ask (1, 5, 10, 15 or 30 minutes; once a minute by default).
+  - *Usage*: the agents whose limits herdr-agents reads that are signed in, installed or turned on, and how often
+    to ask (1, 5, 10, 15 or 30 minutes; every 5 minutes by default). An agent signed in here is on until it is
+    turned off. Only a switch that differs from the sign-in is kept (shared `agents.limits.settings`): turned back,
+    the agent follows its sign-in again.
 - **Limits block** under the agent list: a row per window — name, bar, percentage and when the window resets
   (`17:20` today, `Sun 07:00` in the coming days, `Dec 17` later). The provider's icon is on its first row.
   - Folded (default): the session window (`5h`) and the fullest weekly one (`7d` or `7d Fable`). Another window
@@ -35,15 +38,28 @@ Codex, an activity dashboard. The `herdr-agents` CLI from [`ws`](../ws/README.md
 
 ## Where the data comes from
 
-- **Limits**: `herdr-agents limits`. Windows are labeled with a group (`session`, `weekly`, `extra`, `other`), a
-  model (`scope`), the provider's word (`severity`) and an `active` flag. Claude — the `limits[]` list of the
-  `GET https://api.anthropic.com/api/oauth/usage` answer (all limits, per model too) and `extra_usage`, with the
-  Claude Code token from the Keychain (`Claude Code-credentials`; on Linux `~/.claude/.credentials.json`).
-  Codex — `GET https://chatgpt.com/backend-api/wham/usage` with the token from `~/.codex/auth.json`. Orca does the
-  same. Tokens are only read and never refreshed: a refresh would swap them under running agents.
-  An expired token is not sent. The block asks only while the window is visible, once a minute by default; a
+- **Limits**: `herdr-agents limits detect` lists the agents it can ask and whether each keeps a sign-in with plan
+  limits here, without the network; `herdr-agents limits -providers …` asks them. Only an agent signed in here is
+  shown by default; the switch in *Usage* wins. An agent signed in without a plan that has limits (`unsupported`:
+  an API key, an OpenCode login without Go) is left out of the block and Activity; *Usage* says why. Windows are labeled with a group (`session`, `weekly`, `extra`,
+  `other`), a model or plan (`scope`), the provider's word (`severity`) and an `active` flag.
+  - Claude Code — the `limits[]` list of the `GET https://api.anthropic.com/api/oauth/usage` answer (all limits,
+    per model too) and `extra_usage`, with the token from the Keychain (`Claude Code-credentials`, asked for without
+    its secret to detect it; on Linux `~/.claude/.credentials.json`).
+  - Codex — `GET https://chatgpt.com/backend-api/wham/usage` with the token from `~/.codex/auth.json`. An API key
+    has no plan limits.
+  - OpenCode — its active sign-ins from `~/.local/share/opencode/opencode.db` (`$XDG_DATA_HOME`, `$OPENCODE_DB`),
+    opened read-only; `auth.json` there for an older OpenCode. OpenCode Go (`opencode-go`, or the `opencode`
+    login) — `GET https://opencode.ai/zen/go/v1/usage`: `5h`, `7d`, `Month`. GLM Coding Plan (`zai-coding-plan`,
+    `zhipuai-coding-plan`) — `GET https://api.z.ai/api/monitor/usage/quota/limit` (`open.bigmodel.cn`): `5h`,
+    `7d`, `MCP`. With two plans, each window names its plan.
+
+  Orca does the same. Tokens are only read and never refreshed: a refresh would swap them under running agents.
+  An expired token is not sent. The block asks only while the window is visible, every 5 minutes by default; a
   refusal (429, network) doubles the pause up to an hour and respects `Retry-After`. The pause is kept in shared
-  `agents.limits` and survives a Herdr restart; only reports in the old format are asked again at once.
+  `agents.limits` and survives a Herdr restart; only reports in the old format are asked again at once. The agents
+  found are kept in shared `agents.limits.found` and looked for again every 5 minutes, on **Refresh now** and when
+  *Usage* opens.
 - **Tokens**: `herdr-agents tokens` reads `~/.claude/projects/**/*.jsonl` and `~/.codex/{sessions,archived_sessions}`.
   The cache (`~/Library/Caches/herdr-agents/tokens.gob`) remembers how far each file was read: the next pass reads
   only what was appended. A Claude answer copied into another transcript on resume counts once. For Codex the

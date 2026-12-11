@@ -104,12 +104,15 @@ fix for each one that loses no work. The finding table is in the [ws reference](
 ## Limits show an error or nothing
 
 - The agent is not signed in on this computer, or its token expired. `herdr-agents` only reads tokens and never
-  refreshes them: run Claude Code or Codex once so they refresh their own sign-in.
+  refreshes them: run the agent once so it refreshes its own sign-in.
+- An agent is missing from the block: only agents signed in here are on by default. Turn it on in
+  **Agents settings → Usage**; `herdr-agents limits detect` shows what was found.
+- OpenCode shows "Sign-in refused": the provider refused the key OpenCode keeps (`opencode auth login` again).
 - After a refusal (`429`, network) the block waits longer each time, up to an hour, and respects `Retry-After`.
 - Run the request by hand to see the provider's answer:
 
   ```sh
-  herdr-agents limits -providers claude,codex
+  herdr-agents limits -providers claude,codex,opencode
   ```
 
 ## A language server does not start

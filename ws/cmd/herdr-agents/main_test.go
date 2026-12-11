@@ -21,6 +21,9 @@ func TestUsageErrors(t *testing.T) {
 		{},
 		{"nope"},
 		{"limits", "-providers", "gemini"},
+		{"limits"},
+		{"limits", "-providers", " , "},
+		{"limits", "detect", "extra"},
 		{"tokens", "-days", "-1"},
 		{"skills", "install", "-skill", "herdr-core"},
 		{"skills", "status", "extra"},
@@ -76,6 +79,38 @@ func TestTokensWithoutTranscripts(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(stdout), &out); err != nil || out.Since == "" || out.Rows == nil {
 		t.Fatalf("tokens = %s (%v)", stdout, err)
+	}
+}
+
+func TestLimitsDetectWithoutSignIns(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "claude"))
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("XDG_DATA_HOME", home)
+	t.Setenv("OPENCODE_DB", "")
+	code, stdout, stderr := runCLI(t, "limits", "detect")
+	if code != 0 {
+		t.Fatalf("detect exited %d: %s", code, stderr)
+	}
+	var out struct {
+		Providers []struct {
+			Provider string `json:"provider"`
+			SignedIn bool   `json:"signed_in"`
+		} `json:"providers"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, p := range out.Providers {
+		names = append(names, p.Provider)
+		if p.SignedIn {
+			t.Errorf("%s is signed in in an empty home", p.Provider)
+		}
+	}
+	if len(names) != 3 || names[0] != "claude" || names[1] != "codex" || names[2] != "opencode" {
+		t.Fatalf("providers = %v", names)
 	}
 }
 

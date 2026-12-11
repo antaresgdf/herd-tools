@@ -1,6 +1,6 @@
 // Command herdr-agents is what the herdr-agents mod asks of the computer:
-// the plan limits of Claude Code and Codex, the tokens they used, and Herdr's
-// skills for the coding agents. It prints JSON for the mod.
+// the plan limits of the coding agents, the tokens Claude Code and Codex
+// used, and Herdr's skills for the coding agents. It prints JSON for the mod.
 package main
 
 import (
@@ -29,7 +29,8 @@ import (
 const usage = `usage: herdr-agents <command> [flags]
 
 commands:
-  limits                      plan limits of Claude Code and Codex (-providers claude,codex)
+  limits detect               which agents keep a sign-in with plan limits here (no network)
+  limits -providers LIST      plan limits of those agents (claude,codex,opencode)
   tokens                      tokens used by day, model and folder (-days N, 0: all; -cost=false)
   skills status -agents LIST  where the agents read skills and what Herdr's skills are there
   skills install -skill NAME -target ID [-force]
@@ -126,22 +127,34 @@ func (c *cli) printJSON(v any) error {
 }
 
 func (c *cli) limits(args []string) error {
+	all := limits.All(c.client)
+	known := make([]string, len(all))
+	for i, p := range all {
+		known[i] = p.Name()
+	}
+	if len(args) > 0 && args[0] == "detect" {
+		if err := c.parse(c.flags("limits detect"), args[1:]); err != nil {
+			return err
+		}
+		return c.printJSON(map[string]any{"providers": limits.Detect(c.ctx, all)})
+	}
 	fs := c.flags("limits")
-	names := fs.String("providers", "claude,codex", "providers to ask, comma-separated")
+	names := fs.String("providers", "", "agents to ask, comma-separated: "+strings.Join(known, ", "))
 	if err := c.parse(fs, args); err != nil {
 		return err
 	}
 	var providers []limits.Provider
 	for _, name := range split(*names) {
-		switch name {
-		case "claude":
-			providers = append(providers, limits.NewClaude(c.client))
-		case "codex":
-			providers = append(providers, limits.NewCodex(c.client))
-		default:
-			_, _ = fmt.Fprintf(c.stderr, "herdr-agents: unknown provider %q (claude, codex)\n", name)
+		p, ok := limits.Lookup(all, name)
+		if !ok {
+			_, _ = fmt.Fprintf(c.stderr, "herdr-agents: unknown provider %q (%s)\n", name, strings.Join(known, ", "))
 			return errUsage
 		}
+		providers = append(providers, p)
+	}
+	if len(providers) == 0 {
+		_, _ = fmt.Fprintln(c.stderr, "herdr-agents: -providers names no agent")
+		return errUsage
 	}
 	return c.printJSON(map[string]any{"reports": limits.Fetch(c.ctx, providers)})
 }

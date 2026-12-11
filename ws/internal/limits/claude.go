@@ -34,15 +34,19 @@ type Claude struct {
 	Client *http.Client
 	URL    string
 	Creds  func(ctx context.Context) (ClaudeCreds, error)
-	Now    func() time.Time
+	// Present tells whether a sign-in is kept here, without reading its secret.
+	Present func(ctx context.Context) bool
+	Now     func() time.Time
 }
 
 // NewClaude reads the sign-in where Claude Code keeps it on this system.
 func NewClaude(client *http.Client) *Claude {
-	return &Claude{Client: client, URL: ClaudeURL, Creds: ReadClaudeCreds, Now: time.Now}
+	return &Claude{Client: client, URL: ClaudeURL, Creds: ReadClaudeCreds, Present: ClaudeSignInPresent, Now: time.Now}
 }
 
 func (c *Claude) Name() string { return "claude" }
+
+func (c *Claude) SignedIn(ctx context.Context) bool { return c.Present(ctx) }
 
 // claudeUsage is the part of the usage answer this client shows. limits
 // lists every limit of the plan, the ones per model included.
@@ -202,6 +206,22 @@ func KeychainService(configDir string, custom bool) string {
 	}
 	sum := sha256.Sum256([]byte(configDir))
 	return "Claude Code-credentials-" + hex.EncodeToString(sum[:])[:8]
+}
+
+// ClaudeSignInPresent tells whether Claude Code keeps a sign-in here: the
+// Keychain item on macOS, asked for without its secret, so the Keychain does
+// not ask the person; .credentials.json elsewhere.
+func ClaudeSignInPresent(ctx context.Context) bool {
+	dir, custom, err := claudeConfigDir()
+	if err != nil {
+		return false
+	}
+	if runtime.GOOS == "darwin" {
+		return exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password",
+			"-s", KeychainService(dir, custom), "-a", os.Getenv("USER")).Run() == nil
+	}
+	_, err = os.Stat(filepath.Join(dir, ".credentials.json"))
+	return err == nil
 }
 
 // ReadClaudeCreds reads the sign-in where Claude Code keeps it: the Keychain

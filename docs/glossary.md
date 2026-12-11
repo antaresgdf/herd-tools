@@ -36,6 +36,6 @@ words in the last column untranslated. Термины документации �
 | default agent | агент по умолчанию | the agent marked with a star in Agents settings |
 | task agent, commit agent | агент задач, агент коммитов | the project's profiles in `.ws.json` `agents` |
 | effort | effort | the agent's reasoning level (`low`, `high`…) |
-| plan limits | лимиты плана | the session and weekly windows of a Claude or Codex plan |
+| plan limits | лимиты плана | the session and weekly windows of an agent's plan: Claude, ChatGPT (Codex), OpenCode Go, GLM Coding Plan |
 | language server (LSP) | языковой сервер (LSP) | a program that gives code navigation and problems for a language |
 | machine | машина | a computer from `hc machine ls` where a space can run |

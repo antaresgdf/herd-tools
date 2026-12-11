@@ -4,12 +4,12 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { appHome, closeOverlay, home, knownAgents, props, readTextFile, run, setShared, shared, theme } from "herdr";
 import { DEFAULT, DISABLED, setDefault, setEnabled, settingsRows } from "./catalog.js";
-import { cli, fetchLimits } from "./cli.js";
+import { cli, fetchLimits, findProviders } from "./cli.js";
 import { openActivity } from "./nav.js";
 import clones from "./clones.js";
 import { staleClones } from "./drift.js";
 import { Actions, cliArgs, rows as skillRows } from "./skills.js";
-import { INTERVALS, LIMITS, PROVIDERS, SETTINGS, problem, usageSettings } from "./usage.js";
+import { FOUND, INTERVALS, LIMITS, SETTINGS, hasPlanLimits, listed, problem, usageSettings, withChoice } from "./usage.js";
 import { button, iconButton, note, spinner, tabs } from "./ui.js";
 import { badge, limitWindows, programIcon, section, toggle } from "./widgets.js";
 
@@ -28,6 +28,13 @@ export class Settings {
     this.driftError = null;
     this.loadAgents(cx);
     this.loadDrift(cx);
+    if (this.tab === "usage") this.findProviders(cx);
+  }
+
+  // findProviders looks for agents with plan limits again: one may have
+  // signed in since the sidebar last looked.
+  findProviders(cx) {
+    cx.spawn(async () => { await findProviders({ force: true }); });
   }
 
   loadAgents(cx) {
@@ -79,6 +86,7 @@ export class Settings {
   select(tab, cx) {
     this.tab = tab;
     if (tab === "skills" && !this.skills) this.loadSkills(cx);
+    if (tab === "usage") this.findProviders(cx);
   }
 
   close() {
@@ -204,34 +212,43 @@ export class Settings {
   // Usage ----------------------------------------------------------------
 
   usageTab(t) {
-    const settings = usageSettings(shared(SETTINGS));
+    const found = /** @type {any} */ (shared(FOUND));
+    const raw = /** @type {any} */ (shared(SETTINGS));
+    const settings = usageSettings(raw, found);
     const limits = /** @type {any} */ (shared(LIMITS));
     const now = Date.now();
     const save = (next, cx) => { setShared(SETTINGS, next); cx.spawn(async () => fetchLimits()); };
+    const agents = listed(found, settings);
     return v_flex().gap(10)
-      .child(note(t, "The sidebar shows how much of each plan limit is used, as Claude Code and Codex report it with " +
-        "their own sign-in. The sign-in is only read, never renewed."))
+      .child(note(t, "The sidebar shows how much of each plan limit is used, as the agents report it with " +
+        "their own sign-in. The sign-in is only read, never renewed. An agent is on when it is signed in here."))
       .child(section(t, "Limits", button(t, "limits-refresh", "Refresh now", (_e, cx) => cx.spawn(async () => fetchLimits({ force: true })))))
-      .children(PROVIDERS.map((p) => {
+      .when(!found, (el) => el.child(h_flex().gap(8).items_center().child(spinner(t)).child(note(t, "Looking for agents…"))))
+      .when(Boolean(found?.error), (el) => el.child(note(t, `Could not look for agents: ${found.error}`, t.blocked)))
+      .when(Boolean(found) && agents.length === 0, (el) => el.child(note(t,
+        `No agent with plan limits is installed. Herdr reads the limits of ${found.providers.map((p) => p.name).join(", ")}.`)))
+      .children(agents.map((p) => {
         const report = limits?.reports?.find((r) => r.provider === p.key);
         const on = settings.providers[p.key];
         const issue = report ? problem(report) : null;
         return v_flex().p(10).gap(8).rounded(8).border_1().border_color(t.border)
           .child(h_flex().gap(10).items_center()
-            .child(programIcon(t, { icon: p.icon, tint: false }, 18))
+            .child(programIcon(t, p, 18))
             .child(div().font_medium().child(p.name))
             .when(Boolean(report?.plan), (el) => el.child(badge(t, report.plan, t.muted)))
+            .when(!p.signed_in, (el) => el.child(badge(t, "Not signed in", t.dim)))
             .child(div().flex_1())
             .child(toggle(t, `limits-${p.key}`, on ? `Hide ${p.name} limits` : `Show ${p.name} limits`, on,
-              (value, cx) => save({ ...settings, providers: { ...settings.providers, [p.key]: value } }, cx))))
-          .when(on && Boolean(issue), (el) => el.child(note(t, `${issue}${report.error ? ` — ${report.error}` : ""}`, t.blocked)))
+              (value, cx) => save(withChoice(raw, p.key, value, p.signed_in), cx))))
+          .when(on && Boolean(issue), (el) => el.child(note(t, `${issue}${report.error ? ` — ${report.error}` : ""}` +
+            (hasPlanLimits(report) ? "" : ". Not shown in the sidebar."), t.blocked)))
           .when(on && Boolean(report?.windows?.length), (el) => el.child(limitWindows(t, report, now)));
       }))
       .when(Boolean(limits?.error), (el) => el.child(note(t, limits.error, t.blocked)))
       .child(h_flex().gap(10).items_center()
         .child(div().text_size(12).text_color(t.muted).child("Ask every"))
         .child(tabs(t, "limits-interval", INTERVALS.map((m) => ({ id: String(m), label: `${m}m` })), String(settings.interval),
-          (id, cx) => save({ ...settings, interval: Number(id) }, cx)))
+          (id, cx) => save({ ...raw, interval: Number(id) }, cx)))
         .child(div().flex_1())
         .child(note(t, limits?.at ? `checked ${new Date(limits.at).toLocaleTimeString()}` : "not checked yet")))
       .child(section(t, "Activity", button(t, "open-activity", "Open Activity", () => {

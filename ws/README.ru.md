@@ -234,7 +234,8 @@ Herdr), без инструментов и без сохранения сесс�
 
 | Команда | Что делает |
 |---|---|
-| `herdr-agents limits [-providers claude,codex]` | Лимиты плана: окна (`5h`, `7d`…), процент, время сброса. Токены агентов только читаются; ошибка провайдера — поле `code` отчёта, не код выхода |
+| `herdr-agents limits detect` | Агенты, которых он умеет спрашивать (`claude`, `codex`, `opencode`), и есть ли у каждого здесь вход с лимитами плана; без сети |
+| `herdr-agents limits -providers LIST` | Лимиты плана: окна (`5h`, `7d`…), процент, время сброса. Токены агентов только читаются; ошибка провайдера — поле `code` отчёта, не код выхода |
 | `herdr-agents tokens [-days 90] [-cost=false]` | Токены Claude Code и Codex по дням, моделям и папкам из транскриптов, с инкрементальным кэшем; стоимость по ценам LiteLLM |
 | `herdr-agents skills status -agents claude,codex` | Папки скиллов агентов и состояние `herdr-app`, `herdr-core` в них |
 | `herdr-agents skills install -skill NAME -target ID [-force]` | Своя копия в папке `ID` (`agents` — `~/.agents/skills`, иначе папка агента); другие папки не меняются. Старая копия Herdr уходит в Корзину; чужое (и любая ссылка) заменяется только с `-force` |

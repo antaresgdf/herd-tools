@@ -1,12 +1,12 @@
-// Plan limits of Claude Code and Codex: settings, when to ask again, and how
-// to word what `herdr-agents limits` reports. No "herdr" import: node tests load it.
+// Plan limits of the coding agents: which agents have them here, settings,
+// when to ask again, and how to word what `herdr-agents limits` reports.
+// No "herdr" import: node tests load it.
 
-export const PROVIDERS = [
-  { key: "claude", name: "Claude", icon: "icons/claude.svg" },
-  { key: "codex", name: "Codex", icon: "icons/codex.svg" },
-];
-
-export const SETTINGS = "agents.usage"; // shared: {providers: {claude, codex}, interval}
+// shared: {providers: {key: on}, interval}. providers holds only the person's
+// choices that differ from what was found. agents.usage, the key before it,
+// saved every provider as chosen and is not read.
+export const SETTINGS = "agents.limits.settings";
+export const FOUND = "agents.limits.found"; // shared: {at, providers: [provider], error}; see describe
 export const LIMITS = "agents.limits"; // shared: {format, at, reports, asks, error}
 export const FORMAT = 3; // of the shared state: an ask per provider; windows with group, scope, severity and active
 export const REFRESH = "agents.limits.refresh"; // shared: a new value asks the panel to fetch now
@@ -20,15 +20,60 @@ const REFUSED = new Set(["rate_limited", "network"]);
 // Answers that say nothing new about the plan: the last numbers stay on screen.
 const TRANSIENT = new Set([...REFUSED, "http", "cli"]);
 
-// usageSettings reads the shared settings with their defaults: both providers on, every DEFAULT_INTERVAL minutes.
-export function usageSettings(raw) {
+// FOUND_TTL: how long the agents found stay true. Finding them reads the
+// sign-ins and asks the shell which agents are installed.
+export const FOUND_TTL = 5 * 60_000;
+
+// describe joins `herdr-agents limits detect` ([{provider, signed_in}], the
+// agents herdr-agents can ask, in its order) with Herdr's knownAgents():
+// [{key, name, icon, tint, signed_in, installed}]. An agent Herdr does not
+// list keeps its key as name and has no icon.
+export function describe(detected, programs) {
+  return (detected ?? []).map(({ provider, signed_in }) => {
+    const program = (programs ?? []).find((p) => p.key === provider);
+    return { key: provider, name: program?.name ?? provider, icon: program?.icon ?? null, tint: program?.tint ?? false,
+      signed_in: Boolean(signed_in), installed: Boolean(program?.installed) };
+  });
+}
+
+// usageSettings reads the shared settings for the agents found: an agent is
+// on when the person turned it on, or, without their choice, when it keeps a
+// sign-in with plan limits here. Every DEFAULT_INTERVAL minutes by default.
+export function usageSettings(raw, found) {
   const providers = {};
-  for (const p of PROVIDERS) providers[p.key] = raw?.providers?.[p.key] ?? true;
+  for (const p of found?.providers ?? []) providers[p.key] = raw?.providers?.[p.key] ?? p.signed_in;
   const interval = INTERVALS.includes(raw?.interval) ? raw.interval : DEFAULT_INTERVAL;
   return { providers, interval };
 }
 
-export const enabledProviders = (settings) => PROVIDERS.filter((p) => settings.providers[p.key]).map((p) => p.key);
+// enabledProviders are the keys of the agents that are on, in the order found.
+export const enabledProviders = (settings) => Object.keys(settings.providers).filter((key) => settings.providers[key]);
+
+// withChoice is the shared settings after the person turns an agent on or
+// off. A choice the same as the default (signedIn) is dropped, so the agent
+// follows its sign-in again: on when it signs in, off when it signs out.
+export function withChoice(raw, key, on, signedIn) {
+  const { [key]: _, ...rest } = raw?.providers ?? {};
+  return { ...raw, providers: on === signedIn ? rest : { ...rest, [key]: on } };
+}
+
+// hasPlanLimits is false for the report of an agent signed in without a plan
+// that has limits (an API key, a login without a subscription): the sidebar
+// and Activity leave it out. Settings still show why. No report yet: true.
+export const hasPlanLimits = (report) => report?.code !== "unsupported";
+
+// listed are the agents the Usage settings show: those that are on, signed
+// in or installed. An agent herdr-agents can ask but nobody uses stays out.
+export const listed = (found, settings) =>
+  (found?.providers ?? []).filter((p) => settings.providers[p.key] || p.signed_in || p.installed);
+
+// seriesSlot is where an agent's color comes in a palette: its place among
+// the agents found, so it keeps its color whatever the ranking; an agent not
+// found comes after them.
+export function seriesSlot(providers, key) {
+  const i = (providers ?? []).findIndex((p) => p.key === key);
+  return i < 0 ? (providers ?? []).length : i;
+}
 
 // An ask is one provider's schedule: {at, failures, refused, until}. at is
 // when it was last asked, failures how far the wait is doubled, refused
@@ -182,7 +227,7 @@ export function problem(report) {
       return null;
     case "signed_out": return "Not signed in";
     case "expired": return "Sign-in expired: start the agent";
-    case "unsupported": return "API key: no plan limits";
+    case "unsupported": return "No plan limits";
     case "unauthorized": return "Sign-in refused: log in again";
     case "rate_limited": return "Asked too often: waiting";
     case "network": return "Offline";

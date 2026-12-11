@@ -208,3 +208,32 @@ func TestFetchKeepsOrder(t *testing.T) {
 		t.Fatalf("order = %s, %s", got[0].Provider, got[1].Provider)
 	}
 }
+
+func TestAllProvidersHaveDistinctNames(t *testing.T) {
+	seen := map[string]bool{}
+	for _, p := range All(http.DefaultClient) {
+		if seen[p.Name()] {
+			t.Errorf("%s twice", p.Name())
+		}
+		seen[p.Name()] = true
+	}
+	for _, name := range []string{"claude", "codex", "opencode"} {
+		if p, ok := Lookup(All(http.DefaultClient), name); !ok || p.Name() != name {
+			t.Errorf("Lookup(%q) = %v, %v", name, p, ok)
+		}
+	}
+	if _, ok := Lookup(All(http.DefaultClient), "gemini"); ok {
+		t.Error("gemini has no provider")
+	}
+}
+
+func TestDetectKeepsOrder(t *testing.T) {
+	claude := claudeAt("http://unused", ClaudeCreds{}, nil)
+	claude.Present = func(context.Context) bool { return true }
+	apiKey := codexAt("http://unused", CodexCreds{}, errAPIKey)
+	got := Detect(context.Background(), []Provider{apiKey, claude})
+	want := []Detection{{Provider: "codex", SignedIn: false}, {Provider: "claude", SignedIn: true}}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("detect = %+v", got)
+	}
+}

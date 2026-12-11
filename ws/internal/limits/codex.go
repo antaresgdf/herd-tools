@@ -38,6 +38,12 @@ func NewCodex(client *http.Client) *Codex {
 
 func (c *Codex) Name() string { return "codex" }
 
+// SignedIn: auth.json holds a ChatGPT sign-in. An API key has no plan limits.
+func (c *Codex) SignedIn(context.Context) bool {
+	_, err := c.Creds()
+	return err == nil
+}
+
 type codexUsage struct {
 	PlanType  string `json:"plan_type"`
 	RateLimit *struct {

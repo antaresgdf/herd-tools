@@ -1,5 +1,5 @@
-// The Activity tab: plan limits, the agents now, where today's agent time
-// went, and the tokens Claude Code and Codex used.
+// The Activity tab: plan limits of the agents, the agents now, where today's
+// agent time went, and the tokens Claude Code and Codex used.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import * as fs from "fs/promises";
@@ -9,7 +9,7 @@ import { settingsDialog } from "./catalog.js";
 import { cli, fetchLimits } from "./cli.js";
 import { LOG_DIR } from "./panel.js";
 import { compact, money, summarize, tokensOf } from "./stats.js";
-import { LIMITS, PROVIDERS, problem } from "./usage.js";
+import { FOUND, LIMITS, hasPlanLimits, problem, seriesSlot } from "./usage.js";
 import { button, iconButton, note, spinner, tabs } from "./ui.js";
 import { badge, limitWindows, programIcon, section, statusColor } from "./widgets.js";
 
@@ -18,9 +18,13 @@ const REFRESH_MS = 5 * 60_000;
 const CHART_H = 120;
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 
-// Series colors follow the provider, never its rank; text stays in text colors.
-const providerColor = (t, key) => (key === "claude" ? t.ansi5 : t.ansi4);
-const providerName = (key) => PROVIDERS.find((p) => p.key === key)?.name ?? key;
+// Series colors follow the provider's place among the agents herdr-agents
+// knows, never its rank; text stays in text colors.
+const SERIES = ["ansi5", "ansi4", "ansi2", "ansi6", "ansi3", "ansi1"];
+const foundProviders = () => /** @type {any} */ (shared(FOUND))?.providers ?? [];
+const providerColor = (t, key) => t[SERIES[seriesSlot(foundProviders(), key) % SERIES.length]];
+const provider = (key) => foundProviders().find((p) => p.key === key);
+const providerName = (key) => provider(key)?.name ?? key;
 
 export class Dashboard {
   constructor(_options, cx, live) {
@@ -79,14 +83,14 @@ export class Dashboard {
   }
 
   limits(t, now) {
-    const reports = /** @type {any} */ (shared(LIMITS))?.reports ?? [];
+    const reports = (/** @type {any} */ (shared(LIMITS))?.reports ?? []).filter(hasPlanLimits);
     return v_flex().gap(8).child(section(t, "Plan limits"))
       .when(reports.length === 0, (el) => el.child(note(t, "No limits yet. Turn them on in Agents settings → Usage.")))
       .child(h_flex().gap(12).flex_wrap().items_start().children(reports.map((r) => {
         const issue = problem(r);
         return v_flex().flex_1().min_w(340).p(12).gap(8).rounded(8).border_1().border_color(t.border)
           .child(h_flex().gap(8).items_center()
-            .child(programIcon(t, { icon: PROVIDERS.find((p) => p.key === r.provider)?.icon, tint: false }, 16))
+            .child(programIcon(t, provider(r.provider), 16))
             .child(div().font_medium().child(providerName(r.provider)))
             .when(Boolean(r.plan), (el) => el.child(badge(t, r.plan, t.muted))))
           .when(Boolean(issue), (el) => el.child(note(t, `${issue}${r.error ? ` — ${r.error}` : ""}`, t.blocked)))

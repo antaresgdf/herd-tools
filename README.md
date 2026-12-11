@@ -84,8 +84,8 @@ The `herdr-agents` mod configures agents and shows what they cost.
 - **Agents settings:** which agents the **+** menu offers, the default agent, Herdr's skills
   (`herdr-app`, `herdr-core`) installed into each agent's skills folder.
 - **Project agents** (`.ws.json`): an agent, model and effort for new tasks and another for commit messages.
-- **Limits:** the session and weekly plan limits of Claude Code and Codex under the agent list, with the
-  time each window resets.
+- **Limits:** the session and weekly plan limits of the agents signed in on this computer (Claude Code, Codex,
+  OpenCode Go and GLM Coding Plan in OpenCode) under the agent list, with the time each window resets.
 - **Agent activity:** agents now, time per status today, tokens and estimated cost for 7, 30 and 90 days
   by day, model and project.
 
@@ -192,9 +192,9 @@ The full list, with the files written and the network destinations: [SECURITY.md
 
 - They run programs: `git`, `sh`, `hc`, `open` (macOS) or `xdg-open` (Linux) and the release's CLIs. Installing
   the release also runs `curl` or `wget`, `tar`, `shasum` or `sha256sum`; the macOS Trash runs `osascript`.
-- `herdr-agents` reads the Claude Code sign-in (Keychain on macOS, `~/.claude/.credentials.json` on Linux) and
-  the Codex sign-in (`~/.codex/auth.json`) and with these tokens asks `api.anthropic.com` and `chatgpt.com`
-  for the plan limits, as Orca does. It reads model prices from `raw.githubusercontent.com` (LiteLLM).
+- `herdr-agents` reads the Claude Code sign-in (Keychain on macOS, `~/.claude/.credentials.json` on Linux),
+  the Codex sign-in (`~/.codex/auth.json`) and OpenCode's sign-ins (`opencode.db`) and with these tokens asks
+  `api.anthropic.com`, `chatgpt.com`, `opencode.ai` and `api.z.ai` for the plan limits, as Orca does. It reads model prices from `raw.githubusercontent.com` (LiteLLM).
   Details: [docs/agents.md](docs/agents.md).
 - `ws message` (the **✦ Generate** button) sends the staged diff to the provider of the commit agent.
 - They install the herdr-tools release from GitHub when a CLI is missing or has another API (`shared/env.js`),

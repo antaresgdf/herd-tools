@@ -1,4 +1,5 @@
-// The sidebar's Limits block, under Agents: per provider, the session window
+// The sidebar's Limits block, under Agents: per agent with plan limits (those
+// signed in here, or as the person chose in settings), the session window
 // and the fullest weekly one, plus a line for any other window near its end.
 // Every window is in the tooltip and in Activity. It also asks for the limits
 // on schedule and keeps the activity log, because it is always in the layout.
@@ -10,7 +11,7 @@ import { ActivityLog, expired, serial } from "./activity.js";
 import { settingsDialog } from "./catalog.js";
 import { fetchLimits } from "./cli.js";
 import { openActivity } from "./nav.js";
-import { LIMITS, PROVIDERS, SETTINGS, byGroup, enabledProviders, percent, problem, railLevel, railText, resetAt, sidebarWindows, usageSettings } from "./usage.js";
+import { FOUND, LIMITS, SETTINGS, byGroup, enabledProviders, hasPlanLimits, percent, problem, railLevel, railText, resetAt, sidebarWindows, usageSettings } from "./usage.js";
 import { levelColor, meter, programIcon, windowLine } from "./widgets.js";
 
 export const LOG_DIR = () => `${appHome()}/data/herdr-agents/activity`;
@@ -102,22 +103,35 @@ export class UsagePanel {
 
   render(t) {
     this.recorder?.observe(agents());
-    const settings = usageSettings(shared(SETTINGS));
+    const found = /** @type {any} */ (shared(FOUND));
+    const settings = usageSettings(shared(SETTINGS), found);
     const limits = /** @type {any} */ (shared(LIMITS));
-    const shown = enabledProviders(settings).map((key) => ({ provider: PROVIDERS.find((p) => p.key === key), report: limits?.reports?.find((r) => r.provider === key) }));
+    const shown = enabledProviders(settings)
+      .map((key) => ({ provider: found.providers.find((p) => p.key === key), report: limits?.reports?.find((r) => r.provider === key) }))
+      .filter(({ report }) => hasPlanLimits(report));
     const narrow = (findNode(layout(), "sidebar")?.size?.px ?? 268) < 160;
     const now = Date.now();
-    const rows = narrow ? this.railRows(t, shown) : shown.length === 0 ? [this.offRow(t)]
+    const rows = narrow ? this.railRows(t, shown) : !found ? [this.noteRow(t, "Looking for agents…")]
+      : shown.length === 0 ? [this.offRow(t, found, enabledProviders(settings).length > 0)]
       : shown.flatMap(({ provider, report }) => this.providerRows(t, provider, report, limits, now));
     this.fit(rows.length);
     return v_flex().id("agent-usage").size_full().px(narrow ? 0 : 16).py(PAD).border_t(1).border_color(t.border)
       .text_size(11.5).text_color(t.muted).children(rows);
   }
 
-  offRow(t) {
+  noteRow(t, text) {
+    return h_flex().id("agent-usage-note").h(ROW).items_center().text_color(t.dim).child(text);
+  }
+
+  // offRow: no agent's limits are shown. The agents on have no plan with
+  // limits, none is signed in, or the person turned them off.
+  offRow(t, found, anyOn) {
+    const off = !anyOn && found.providers.some((p) => p.signed_in);
+    const text = found.error ? "Could not find agents" : off ? "Limits off" : "No agent with plan limits";
     return h_flex().id("agent-usage-off").h(ROW).items_center().cursor_pointer().hover((s) => s.text_color(t.foreground))
+      .when(Boolean(found.error), (el) => el.text_color(t.blocked).tooltip(found.error))
       .on_click(() => openOverlay(settingsDialog("usage")))
-      .child("Limits off");
+      .child(text);
   }
 
   // row is a clickable line that opens the Activity tab.
@@ -130,7 +144,7 @@ export class UsagePanel {
   // providerRows are a provider's sidebar windows, one per line. The
   // provider's icon leads its first line.
   providerRows(t, provider, report, limits, now) {
-    const icon = programIcon(t, { icon: provider.icon, tint: false }, 13);
+    const icon = programIcon(t, provider, 13);
     const issue = report ? problem(report) : null;
     const tip = report?.windows?.length ? [`${provider.name}${report.plan ? ` (${report.plan})` : ""}`, ...byGroup(report.windows).map((w) => windowLine(w, now)), ...(issue ? [issue] : [])].join("\n")
       : `${provider.name}\n${issue ?? limits?.error ?? "Checking…"}`;
@@ -156,7 +170,7 @@ export class UsagePanel {
   railRows(t, shown) {
     return shown.map(({ provider, report }) => h_flex().id(`agent-usage-rail-${provider.key}`).h(ROW).gap(4).items_center().justify_center()
       .tooltip(report?.windows?.length ? report.windows.map((w) => `${w.name} ${percent(w.used_percent)}`).join("\n") : provider.name)
-      .child(programIcon(t, { icon: provider.icon, tint: false }, 11))
+      .child(programIcon(t, provider, 11))
       .child(div().text_size(10).text_color(report?.windows?.length ? levelColor(t, railLevel(report)) : t.dim).child(railText(report))));
   }
 }

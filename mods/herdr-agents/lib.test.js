@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { activityTab, setDefault, setEnabled, settingsDialog, settingsRows, taskAgents, visibleAgents, visibleCache } from "./catalog.js";
-import { DEFAULT_INTERVAL, FORMAT, answered, asking, byGroup, merged, nextAsk, problem, railLevel, railText, resetAt, resetIn, sidebarWindows, slots, toAsk, usageSettings, enabledProviders, waitMin, windowLevel } from "./usage.js";
+import { DEFAULT_INTERVAL, FORMAT, answered, asking, byGroup, describe, hasPlanLimits, listed, merged, nextAsk, problem, railLevel, railText, resetAt, resetIn, seriesSlot, sidebarWindows, slots, toAsk, usageSettings, enabledProviders, waitMin, withChoice, windowLevel } from "./usage.js";
 import { ActivityLog, serial, dayKey, diffAgents, durations, expired, lastStates, parseLog, serialize, span } from "./activity.js";
 import { compact, days, money, summarize } from "./stats.js";
 import { Actions, action, cliArgs, rows } from "./skills.js";
@@ -31,14 +31,71 @@ test("settingsRows lists installed agents first, by name", () => {
   assert.deepEqual(out.map((a) => [a.key, a.enabled, a.preferred]), [["bob", true, true], ["zed", false, false], ["amp", true, false]]);
 });
 
-test("usage settings default to both providers every 5 minutes", () => {
+const programs = [
+  { key: "codex", name: "Codex", icon: "icons/codex.svg", tint: false, installed: true },
+  { key: "claude", name: "Claude Code", icon: "icons/claude.svg", tint: false, installed: false },
+  { key: "opencode", name: "OpenCode", icon: "icons/opencode.svg", tint: true, installed: true },
+];
+const detected = [{ provider: "claude", signed_in: true }, { provider: "codex", signed_in: false }, { provider: "opencode", signed_in: true }, { provider: "next", signed_in: false }];
+const found = { at: 0, providers: describe(detected, programs), error: null };
+
+test("describe keeps herdr-agents' order and takes Herdr's name and icon", () => {
+  assert.deepEqual(found.providers.map((p) => [p.key, p.name, p.icon, p.tint, p.signed_in, p.installed]), [
+    ["claude", "Claude Code", "icons/claude.svg", false, true, false],
+    ["codex", "Codex", "icons/codex.svg", false, false, true],
+    ["opencode", "OpenCode", "icons/opencode.svg", true, true, true],
+    ["next", "next", null, false, false, false],
+  ]);
+});
+
+test("usage settings turn on the agents signed in here, every 5 minutes", () => {
   assert.equal(DEFAULT_INTERVAL, 5);
-  assert.deepEqual(usageSettings(undefined), { providers: { claude: true, codex: true }, interval: 5 });
-  assert.equal(usageSettings({ interval: 1 }).interval, 1);
-  assert.equal(usageSettings({ interval: 15 }).interval, 15);
-  const s = usageSettings({ providers: { codex: false }, interval: 7 });
-  assert.deepEqual(s, { providers: { claude: true, codex: false }, interval: 5 });
-  assert.deepEqual(enabledProviders(s), ["claude"]);
+  assert.deepEqual(usageSettings(undefined, undefined), { providers: {}, interval: 5 });
+  const s = usageSettings(undefined, found);
+  assert.deepEqual(s.providers, { claude: true, codex: false, opencode: true, next: false });
+  assert.deepEqual(enabledProviders(s), ["claude", "opencode"]);
+  assert.equal(usageSettings({ interval: 15 }, found).interval, 15);
+  assert.equal(usageSettings({ interval: 7 }, found).interval, 5);
+});
+
+test("the person's choice wins over the sign-in, and only choices are saved", () => {
+  const raw = withChoice(withChoice(undefined, "claude", false, true), "codex", true, false);
+  assert.deepEqual(raw, { providers: { claude: false, codex: true } });
+  assert.deepEqual(enabledProviders(usageSettings(raw, found)), ["codex", "opencode"]);
+  // An agent that signs in later is on: nothing was saved for it.
+  const later = { ...found, providers: found.providers.map((p) => (p.key === "next" ? { ...p, signed_in: true } : p)) };
+  assert.deepEqual(enabledProviders(usageSettings(raw, later)), ["codex", "opencode", "next"]);
+  assert.equal(withChoice({ interval: 10 }, "claude", true, true).interval, 10);
+});
+
+test("a choice back to the default is dropped: the agent follows its sign-in again", () => {
+  const off = withChoice(undefined, "claude", false, true);
+  const back = withChoice(off, "claude", true, true);
+  assert.deepEqual(back, { providers: {} });
+  // Claude signs out later: it goes off by itself.
+  const signedOut = { ...found, providers: found.providers.map((p) => (p.key === "claude" ? { ...p, signed_in: false } : p)) };
+  assert.deepEqual(enabledProviders(usageSettings(back, signedOut)), ["opencode"]);
+  assert.deepEqual(withChoice({ providers: { codex: true }, interval: 1 }, "codex", false, false), { providers: {}, interval: 1 });
+});
+
+test("an agent without a plan that has limits is left out of the sidebar", () => {
+  assert.equal(hasPlanLimits({ provider: "opencode", code: "unsupported", windows: [] }), false);
+  assert.equal(hasPlanLimits({ provider: "codex", code: "signed_out", windows: [] }), true);
+  assert.equal(hasPlanLimits({ provider: "claude", windows: [] }), true);
+  assert.equal(hasPlanLimits(undefined), true);
+});
+
+test("Usage settings list the agents that are on, signed in or installed", () => {
+  assert.deepEqual(listed(found, usageSettings(undefined, found)).map((p) => p.key), ["claude", "codex", "opencode"]);
+  assert.deepEqual(listed(found, usageSettings(withChoice(undefined, "next", true, false), found)).map((p) => p.key), ["claude", "codex", "opencode", "next"]);
+  assert.deepEqual(listed(undefined, usageSettings(undefined, undefined)), []);
+});
+
+test("an agent keeps its color slot by its place among the agents found", () => {
+  assert.equal(seriesSlot(found.providers, "claude"), 0);
+  assert.equal(seriesSlot(found.providers, "opencode"), 2);
+  assert.equal(seriesSlot(found.providers, "gemini"), 4);
+  assert.equal(seriesSlot(undefined, "claude"), 0);
 });
 
 test("a refusal doubles the wait up to an hour and keeps Retry-After", () => {
@@ -138,6 +195,7 @@ test("windowLevel takes the higher of the provider's word and the thresholds", (
   assert.equal(windowLevel(win("7d", "weekly", 10, { severity: "limit_reached" })), "critical");
   assert.equal(problem({ code: "" }), null);
   assert.equal(problem({ code: "expired" }), "Sign-in expired: start the agent");
+  assert.equal(problem({ code: "unsupported" }), "No plan limits");
 });
 
 test("slots show session and the fullest weekly window; others only when they need attention", () => {

@@ -87,7 +87,8 @@ Fetch, Pull и Push работают сразу во всех репозитор
 - **Agents settings:** каких агентов предлагает меню **+**, агент по умолчанию, скиллы Herdr (`herdr-app`,
   `herdr-core`) в папке скиллов каждого агента.
 - **Агенты проекта** (`.ws.json`): агент, модель и effort для новых задач и другой — для сообщений коммитов.
-- **Лимиты:** сессионные и недельные лимиты планов Claude Code и Codex под списком агентов, со временем сброса.
+- **Лимиты:** сессионные и недельные лимиты планов агентов с входом на этом компьютере (Claude Code, Codex,
+  OpenCode Go и GLM Coding Plan в OpenCode) под списком агентов, со временем сброса.
 - **Agent activity:** агенты сейчас, время по статусам за сегодня, токены и оценка стоимости за 7, 30 и 90 дней
   по дням, моделям и проектам.
 
@@ -189,9 +190,9 @@ layout `herdr-ws` и моды, как любую запись галереи. З
 
 - Запускают программы: `git`, `sh`, `hc`, `open` (macOS) или `xdg-open` (Linux) и CLI релиза. Установка релиза —
   ещё `curl` или `wget`, `tar`, `shasum` или `sha256sum`; Корзина на macOS — `osascript`.
-- `herdr-agents` читает вход Claude Code (Keychain на macOS, `~/.claude/.credentials.json` на Linux) и Codex
-  (`~/.codex/auth.json`) и с этими токенами спрашивает лимиты у `api.anthropic.com` и `chatgpt.com` — так же,
-  как Orca. Цены моделей берёт из `raw.githubusercontent.com` (LiteLLM). Подробно — [docs/agents.md](docs/agents.ru.md).
+- `herdr-agents` читает вход Claude Code (Keychain на macOS, `~/.claude/.credentials.json` на Linux), Codex
+  (`~/.codex/auth.json`) и входы OpenCode (`opencode.db`) и с этими токенами спрашивает лимиты у
+  `api.anthropic.com`, `chatgpt.com`, `opencode.ai` и `api.z.ai` — так же, как Orca. Цены моделей берёт из `raw.githubusercontent.com` (LiteLLM). Подробно — [docs/agents.md](docs/agents.ru.md).
 - `ws message` (кнопка **✦ Generate**) отправляет staged-diff провайдеру агента для коммитов.
 - Ставят релиз herdr-tools с GitHub, если CLI нет или их API другой (`shared/env.js`), и пишут в `~/.local/bin`
   и, при необходимости, в профиль login shell (см. «Что ставится»).

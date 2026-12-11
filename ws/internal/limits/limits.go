@@ -1,7 +1,8 @@
 // Package limits reads how much of their plan limits the person has used in
-// Claude Code and Codex: the same numbers those agents show, asked of the
+// the coding agents: the same numbers those agents show, asked of the
 // providers with the agents' own sign-in. Tokens are only read, never
-// refreshed: refreshing would rotate them under the running agents.
+// refreshed: refreshing would rotate them under the running agents. All lists
+// the agents this package knows; a new one is a Provider added there.
 package limits
 
 import (
@@ -11,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -63,7 +65,7 @@ func groupOf(minutes int) string {
 
 // Report is one provider's limits, or why there are none.
 type Report struct {
-	Provider   string    `json:"provider"` // "claude" or "codex"
+	Provider   string    `json:"provider"` // the agent's key in Herdr: "claude", "codex", "opencode"
 	Plan       string    `json:"plan,omitempty"`
 	Windows    []Window  `json:"windows"`
 	Code       string    `json:"code,omitempty"`
@@ -72,10 +74,47 @@ type Report struct {
 	FetchedAt  time.Time `json:"fetched_at"`
 }
 
-// Provider fetches one report. Fetch never fails: a failure is the report's Code.
+// Provider reads the plan limits of one agent. Fetch never fails: a failure
+// is the report's Code.
 type Provider interface {
+	// Name is the agent's key, as Herdr's knownAgents() names it.
 	Name() string
+	// SignedIn tells, without the network, whether the agent keeps a sign-in
+	// here that has plan limits.
+	SignedIn(ctx context.Context) bool
 	Fetch(ctx context.Context) Report
+}
+
+// All are the providers this package knows, in the order the sidebar shows them.
+func All(client *http.Client) []Provider {
+	return []Provider{NewClaude(client), NewCodex(client), NewOpenCode(client)}
+}
+
+// Lookup finds a provider of providers by its name.
+func Lookup(providers []Provider, name string) (Provider, bool) {
+	for _, p := range providers {
+		if p.Name() == name {
+			return p, true
+		}
+	}
+	return nil, false
+}
+
+// Detection is whether a provider has a sign-in here.
+type Detection struct {
+	Provider string `json:"provider"`
+	SignedIn bool   `json:"signed_in"`
+}
+
+// Detect checks every provider's sign-in at once, in the given order.
+func Detect(ctx context.Context, providers []Provider) []Detection {
+	out := make([]Detection, len(providers))
+	var wg sync.WaitGroup
+	for i, p := range providers {
+		wg.Go(func() { out[i] = Detection{Provider: p.Name(), SignedIn: p.SignedIn(ctx)} })
+	}
+	wg.Wait()
+	return out
 }
 
 // Fetch asks every provider at once and returns the reports in the given order.
@@ -99,20 +138,35 @@ func failure(provider string, now time.Time, code string, err error) Report {
 	return Report{Provider: provider, Windows: []Window{}, Code: code, Error: err.Error(), FetchedAt: now}
 }
 
-// httpError turns a provider's answer other than 200 into a report.
-func httpError(provider string, now time.Time, resp *http.Response) Report {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-	err := fmt.Errorf("%s answered %s: %s", provider, resp.Status, compact(body))
-	switch resp.StatusCode {
+// answer is a provider's HTTP answer, its body read.
+type answer struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+// failure turns an answer other than 200 into a report.
+func (a answer) failure(provider string, now time.Time) Report {
+	err := fmt.Errorf("%s answered %d %s: %s", provider, a.status, http.StatusText(a.status), compact(a.body))
+	switch a.status {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return failure(provider, now, CodeAuth, err)
 	case http.StatusTooManyRequests:
 		r := failure(provider, now, CodeRateLimited, err)
-		r.RetryAfter = retryAfter(resp.Header.Get("Retry-After"), now)
+		r.RetryAfter = retryAfter(a.header.Get("Retry-After"), now)
 		return r
 	default:
 		return failure(provider, now, CodeHTTP, err)
 	}
+}
+
+// decode reads a 200 answer into out. A non-nil report means it could not.
+func (a answer) decode(provider string, now time.Time, out any) *Report {
+	if err := json.Unmarshal(a.body, out); err != nil {
+		r := failure(provider, now, CodeFormat, fmt.Errorf("unexpected answer from %s: %w", provider, err))
+		return &r
+	}
+	return nil
 }
 
 // retryAfter reads Retry-After in seconds or as an HTTP date; 0 if absent.
@@ -147,13 +201,16 @@ func compact(body []byte) string {
 	return s
 }
 
-// get sends an authorized GET and decodes a 200 answer into out. A non-nil
-// report means the request failed.
-func get(ctx context.Context, client *http.Client, provider, url string, headers map[string]string, now time.Time, out any) *Report {
+// maxBody bounds what is read of an answer.
+const maxBody = 1 << 20
+
+// send sends an authorized GET and reads the answer. A non-nil report means
+// the provider could not be reached.
+func send(ctx context.Context, client *http.Client, provider, url string, headers map[string]string, now time.Time) (answer, *Report) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		r := failure(provider, now, CodeNetwork, err)
-		return &r
+		return answer{}, &r
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Accept", "application/json")
@@ -163,18 +220,29 @@ func get(ctx context.Context, client *http.Client, provider, url string, headers
 	resp, err := client.Do(req)
 	if err != nil {
 		r := failure(provider, now, CodeNetwork, fmt.Errorf("cannot reach %s: %w", provider, err))
-		return &r
+		return answer{}, &r
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		r := httpError(provider, now, resp)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		r := failure(provider, now, CodeNetwork, fmt.Errorf("cannot read the answer of %s: %w", provider, err))
+		return answer{}, &r
+	}
+	return answer{status: resp.StatusCode, header: resp.Header, body: body}, nil
+}
+
+// get sends an authorized GET and decodes a 200 answer into out. A non-nil
+// report means the request failed.
+func get(ctx context.Context, client *http.Client, provider, url string, headers map[string]string, now time.Time, out any) *Report {
+	a, bad := send(ctx, client, provider, url, headers, now)
+	if bad != nil {
+		return bad
+	}
+	if a.status != http.StatusOK {
+		r := a.failure(provider, now)
 		return &r
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(out); err != nil {
-		r := failure(provider, now, CodeFormat, fmt.Errorf("unexpected answer from %s: %w", provider, err))
-		return &r
-	}
-	return nil
+	return a.decode(provider, now, out)
 }
 
 // windowName names a window by its length: "5h", "7d", "30d", "90m".

@@ -1,8 +1,8 @@
 // Running the herdr-agents CLI (herdr-tools/ws) from the mod, and the plan
 // limits every view shares.
-import { setShared, shared } from "herdr";
+import { knownAgents, setShared, shared } from "herdr";
 import { tool } from "./env.js";
-import { FORMAT, LIMITS, SETTINGS, answered, asking, enabledProviders, merged, toAsk, usageSettings } from "./usage.js";
+import { FORMAT, FOUND, FOUND_TTL, LIMITS, SETTINGS, answered, asking, describe, enabledProviders, merged, toAsk, usageSettings } from "./usage.js";
 
 // cli runs herdr-agents and resolves with its JSON; rejects with its error.
 export async function cli(args, timeout = 30_000) {
@@ -18,6 +18,32 @@ export async function cli(args, timeout = 30_000) {
   }
 }
 
+let finding = null;
+
+// findProviders shares the agents herdr-agents can ask for limits, whether
+// each keeps a sign-in here, and Herdr's name and icon for it (shared FOUND).
+// It looks again after FOUND_TTL, or when force. Calls while one runs share it.
+export function findProviders({ force = false } = {}) {
+  const prev = /** @type {any} */ (shared(FOUND));
+  if (!force && prev && Date.now() - prev.at < FOUND_TTL) return Promise.resolve(prev);
+  finding ??= (async () => {
+    // Herdr's list only names the agents and gives their icons: without it the
+    // limits still show, under the agents' keys.
+    const [detected, programs] = await Promise.allSettled([cli(["limits", "detect"]), knownAgents({ on: null })]);
+    let found;
+    if (detected.status === "rejected") {
+      // The agents found before stay: a failed look says nothing about them.
+      found = { at: Date.now(), providers: prev?.providers ?? [], error: detected.reason?.message ?? String(detected.reason) };
+    } else {
+      found = { at: Date.now(), providers: describe(detected.value.providers, programs.status === "fulfilled" ? programs.value : []), error: null };
+      if (programs.status === "rejected") console.log(`herdr-agents: cannot list Herdr's agents: ${programs.reason?.message ?? programs.reason}`);
+    }
+    setShared(FOUND, found);
+    return found;
+  })().finally(() => { finding = null; });
+  return finding;
+}
+
 let inFlight = null;
 
 // fetchLimits asks the enabled providers whose time has come (see toAsk) and
@@ -26,7 +52,7 @@ let inFlight = null;
 // Calls while one runs share it.
 export function fetchLimits({ force = false } = {}) {
   inFlight ??= (async () => {
-    const settings = usageSettings(shared(SETTINGS));
+    const settings = usageSettings(shared(SETTINGS), await findProviders({ force }));
     const enabled = enabledProviders(settings);
     const prev = /** @type {any} */ (shared(LIMITS));
     // State of an older format goes, its waits included.

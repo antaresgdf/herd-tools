@@ -240,7 +240,8 @@ The module's second command, for the [`herdr-agents`](../docs/agents.md) mod. Pr
 
 | Command | What it does |
 |---|---|
-| `herdr-agents limits [-providers claude,codex]` | Plan limits: windows (`5h`, `7d`…), percentage, reset time. The agents' tokens are only read; a provider error is the report's `code` field, not the exit code |
+| `herdr-agents limits detect` | The agents it can ask (`claude`, `codex`, `opencode`) and whether each keeps a sign-in with plan limits here; no network |
+| `herdr-agents limits -providers LIST` | Plan limits: windows (`5h`, `7d`…), percentage, reset time. The agents' tokens are only read; a provider error is the report's `code` field, not the exit code |
 | `herdr-agents tokens [-days 90] [-cost=false]` | Claude Code and Codex tokens by day, model and folder from the transcripts, with an incremental cache; cost at LiteLLM prices |
 | `herdr-agents skills status -agents claude,codex` | The agents' skills folders and the state of `herdr-app`, `herdr-core` in them |
 | `herdr-agents skills install -skill NAME -target ID [-force]` | Its own copy in folder `ID` (`agents` — `~/.agents/skills`, otherwise the agent's folder); other folders do not change. An old Herdr copy goes to the Trash; someone else's (and any link) is replaced only with `-force` |
