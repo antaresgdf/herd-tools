@@ -1,0 +1,64 @@
+# Security
+
+**English** | [Русский](SECURITY.ru.md)
+
+## Supported versions
+
+Only the latest release gets fixes. The mods install the release their `release.js` names, so an update of the
+mods is an update of the programs.
+
+## Report a vulnerability
+
+Report it privately through GitHub: the repository's **Security** tab → **Report a vulnerability**. Do not open
+a public issue. Say what is affected, how to reproduce it and what an attacker gains.
+
+## What herdr-tools accesses
+
+The mods run inside Herdr with your rights. Read this before you add the layout.
+
+**Programs.** The mods run `git`, `sh`, `hc`, `open` (macOS) or `xdg-open` (Linux) and the release's CLIs
+(`ws`, `herdr-agents`, `herdr-tools`, `rg`). Installing the release runs `curl` or `wget`, `tar`, `shasum` or
+`sha256sum`; the macOS Trash runs `osascript`.
+
+**Files written outside Herdr's folder.**
+
+- `${XDG_DATA_HOME:-~/.local/share}/herdr-tools/` — the release, Node and language servers.
+- `~/.local/bin/` — links to `ws`, `herdr-tools` and, on a Mac without git, `git`. The installer never replaces
+  a file it did not create.
+- The login shell profile (`~/.zprofile`, `~/.bash_profile` or `~/.profile`) — three lines marked
+  `# herdr-tools`, only when `PATH` lacks `~/.local/bin`.
+- `~/.local/state/herdr-tools/` — the language-server daemon's state (mode `0600`) and log.
+- The user cache folder (`~/Library/Caches/herdr-agents/` on macOS) — the token-count cache.
+- In your projects: `.ws.json`, `.ws-task.json`, task folders `<project>.tasks/`, and what you ask for
+  (commits, branches, removed worktrees).
+
+**Credentials.** `herdr-agents` reads the Claude Code sign-in (macOS Keychain item `Claude Code-credentials`,
+on Linux `~/.claude/.credentials.json`) and the Codex sign-in (`~/.codex/auth.json`). It sends these tokens
+only to `api.anthropic.com` and `chatgpt.com`, to read the plan limits. It never refreshes or writes them, and
+it does not send an expired token.
+
+**Network.**
+
+| Destination | Why |
+|---|---|
+| `github.com` (Releases) | the release and the language-server packages |
+| `api.anthropic.com`, `chatgpt.com` | plan limits |
+| `raw.githubusercontent.com` | model prices (LiteLLM table), once a day |
+| your git remotes | fetch, pull, push, `ws repo origin` checks |
+| the commit agent's provider | `ws message` (**✦ Generate**) sends the staged diff, up to 60 KB |
+| machines from `hc machine ls` | the release, sent through `hc` |
+
+**Local services.** The language-server daemon listens on `127.0.0.1` only and refuses connections without the
+token from its state file.
+
+## How the release is checked
+
+1. The `release.js` of the mods holds the SHA-256 of the release's `SHA256SUMS`. You (or the agent that adds the
+   layout) read it with the rest of the mods.
+2. The install refuses a `SHA256SUMS` with another hash, and an archive whose hash differs from `SHA256SUMS`.
+3. The language-server packages and Node are checked against the SHA-256 that the checked release lists for them.
+4. On another machine the archive is checked again there before it is installed.
+
+So the programs you run are exactly those that the reviewed files name. The releases are built with
+`CGO_ENABLED=0` from this repository's sources; the third-party programs in them (ripgrep, Node, git for macOS)
+are pinned by SHA-256 in `tools/deps.json`.

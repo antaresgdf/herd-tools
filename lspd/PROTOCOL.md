@@ -1,111 +1,112 @@
-# lspd: протокол мода и демона
+# lspd: the protocol between the mod and the daemon
 
-Демон `lspd` держит языковые серверы (LSP) этого компьютера. Мод `code` говорит с ним
-по WebSocket JSON. Позиции везде: строка и символ с нуля, символ в UTF-16 (как в LSP по умолчанию
-и как в `EditorState`). Пути: абсолютные пути файловой системы, не URI.
+**English** | [Русский](PROTOCOL.ru.md)
 
-## Запуск
+The `lspd` daemon holds this computer's language servers (LSP). The `code` mod talks to it over WebSocket JSON.
+Positions everywhere: line and character from zero, the character in UTF-16 (the LSP default, and as in
+`EditorState`). Paths: absolute file system paths, not URIs.
 
-`herdr-tools lsp ensure` печатает одну строку JSON `{"port": N, "token": "..."}` и выходит.
-Если демон не запущен, `ensure` запускает его отдельным процессом (detached) и ждёт, пока он
-начнёт слушать (до 10 с). Единственный экземпляр на пользователя: файл состояния
-`$XDG_STATE_HOME/herdr-tools/lspd.json` (по умолчанию `~/.local/state/herdr-tools/lspd.json`)
-с `{port, token, pid}`; живость проверяется подключением. `herdr-tools lsp stop` останавливает,
-`herdr-tools lsp status` печатает состояние серверов JSON. Без Node (пакет `node`) `ensure` выходит с кодом 3.
+## Start
 
-Демон слушает только `127.0.0.1`. Подключение: `ws://127.0.0.1:<port>/?token=<token>`;
-без верного токена — отказ (HTTP 401). Демон выходит через 10 минут без клиентов.
+`herdr-tools lsp ensure` prints one JSON line `{"port": N, "token": "..."}` and exits.
+If the daemon is not running, `ensure` starts it as a separate (detached) process and waits until it listens
+(up to 10 s). One instance per user: the state file `$XDG_STATE_HOME/herdr-tools/lspd.json` (by default
+`~/.local/state/herdr-tools/lspd.json`) with `{port, token, pid}`; liveness is checked by connecting.
+`herdr-tools lsp stop` stops it, `herdr-tools lsp status` prints the servers' state as JSON. Without Node
+(the `node` package) `ensure` exits with code 3.
 
-## Сообщения клиента
+The daemon listens only on `127.0.0.1`. Connection: `ws://127.0.0.1:<port>/?token=<token>`;
+without the right token — refusal (HTTP 401). The daemon exits after 10 minutes without clients.
 
-Запрос: `{"id": 7, "method": "...", "params": {...}}` → ответ `{"id": 7, "result": ...}` или
+## Client messages
+
+Request: `{"id": 7, "method": "...", "params": {...}}` → answer `{"id": 7, "result": ...}` or
 `{"id": 7, "error": {"code": -32800, "message": "..."}}`.
-Уведомление: без `id`, ответа нет.
+Notification: no `id`, no answer.
 
-| method | вид | params | result |
+| method | kind | params | result |
 |---|---|---|---|
-| `open` | запрос | `{path, languageId, text}` | `{server, root}` или `null`, если для языка нет сервера |
-| `change` | уведомление | `{path, text}` | — |
-| `save` | уведомление | `{path, text}` | — |
-| `close` | уведомление | `{path}` | — |
-| `definition`, `typeDefinition`, `implementation` | запрос | `{path, line, character}` | `Location[]` |
-| `references` | запрос | `{path, line, character, includeDeclaration}` | `Location[]` |
-| `hover` | запрос | `{path, line, character}` | `{markdown}` или `null` |
-| `documentSymbol` | запрос | `{path}` | `Symbol[]` (с `children`) |
-| `workspaceSymbol` | запрос | `{path, query}` (`path` выбирает сервер) | `Symbol[]` |
-| `rename` | запрос | `{path, line, character, newName}` | `{changes: [{path, edits: [{range, newText}]}]}` |
-| `formatting` | запрос | `{path, tabSize, insertSpaces}` | `[{range, newText}]` |
-| `codeActions` | запрос | `{path, range, only?: string[]}` | `[{id, title, kind?, isPreferred?, disabled?: {reason}}]` |
-| `applyCodeAction` | запрос | `{id}` | `{changes: [{path, edits: [{range, newText}]}]}` |
-| `cancel` | уведомление | `{id}` | — |
-| `rescan` | уведомление | `{}` | — (запустить серверы в состоянии `missing`: клиент поставил пакеты) |
+| `open` | request | `{path, languageId, text}` | `{server, root}`, or `null` when the language has no server |
+| `change` | notification | `{path, text}` | — |
+| `save` | notification | `{path, text}` | — |
+| `close` | notification | `{path}` | — |
+| `definition`, `typeDefinition`, `implementation` | request | `{path, line, character}` | `Location[]` |
+| `references` | request | `{path, line, character, includeDeclaration}` | `Location[]` |
+| `hover` | request | `{path, line, character}` | `{markdown}` or `null` |
+| `documentSymbol` | request | `{path}` | `Symbol[]` (with `children`) |
+| `workspaceSymbol` | request | `{path, query}` (`path` picks the server) | `Symbol[]` |
+| `rename` | request | `{path, line, character, newName}` | `{changes: [{path, edits: [{range, newText}]}]}` |
+| `formatting` | request | `{path, tabSize, insertSpaces}` | `[{range, newText}]` |
+| `codeActions` | request | `{path, range, only?: string[]}` | `[{id, title, kind?, isPreferred?, disabled?: {reason}}]` |
+| `applyCodeAction` | request | `{id}` | `{changes: [{path, edits: [{range, newText}]}]}` |
+| `cancel` | notification | `{id}` | — |
+| `rescan` | notification | `{}` | — (start servers in the `missing` state: the client installed packages) |
 
 - `Location`: `{path, range}`; `range`: `{start: {line, character}, end: {line, character}}`.
 - `Symbol`: `{name, kind, detail?, path, range, selectionRange, container?, children?}`;
-  `kind` — число SymbolKind из LSP.
-- Версии документов ведёт демон: `didOpen` с версией 1, каждый `change` увеличивает её на 1.
-  Текст передаётся целиком (full sync); это допустимо и для серверов с incremental sync.
-- Файл открыт один раз на демон, даже если его открыли несколько клиентов (счётчик ссылок):
-  `didClose` уходит, когда его закрыл последний клиент. `change` от любого клиента обновляет общий текст.
-- Новый запрос того же метода к тому же файлу от того же клиента отменяет предыдущий
-  (`$/cancelRequest`); отменённый получает ошибку `-32800`. Ответ сервера с `ContentModified`
-  (`-32801`) передаётся клиенту как ошибка с тем же кодом.
-- Таймаут запроса — 15 с (ошибка `-32803`, `RequestFailed`).
-- `changes` (`rename`, `applyCodeAction`) применяются по порядку. Путь может встретиться несколько
-  раз: правки каждой записи относятся к тексту после предыдущих. Внутри записи правки относятся
-  к одному тексту и не пересекаются, как `TextEdit[]` в LSP. Создание, переименование и удаление
-  файлов не поддерживаются: такой ответ сервера — ошибка `-32803`.
-- `formatting` — `textDocument/formatting` с `{tabSize, insertSpaces}`. Сервер без
-  `documentFormattingProvider` — ошибка `-32601`.
-- `codeActions` — `textDocument/codeAction` для `range`. В `context.diagnostics` уходят текущие
-  диагностики файла, пересекающие `range` (в том виде, в каком их прислал сервер), в `context.only` —
-  `only`, если задан. Демон запоминает действия ответа для этого клиента под их `id`; каждый новый
-  `codeActions` клиента заменяет прежний набор. Сервер без `codeActionProvider` — `-32601`.
-- `applyCodeAction` — правки действия из последнего `codeActions` клиента. Действие без `edit`
-  сначала уточняется через `codeAction/resolve`, если сервер это умеет. Затем берётся его `edit`;
-  если у действия есть команда (или это голая `Command`), демон выполняет `workspace/executeCommand`
-  и добавляет после `edit` все `workspace/applyEdit`, присланные сервером во время команды
-  (сервер получает `{applied: true}`). Мод применяет результат к открытым редакторам или на диск и
-  дальше шлёт `change`/`save` как обычно. Неизвестный `id` — `-32602`, выключенное действие
-  (`disabled`) — `-32803`. `workspace/applyEdit` вне `applyCodeAction` получает
+  `kind` is the LSP SymbolKind number.
+- The daemon keeps the document versions: `didOpen` with version 1, each `change` adds 1.
+  The text is sent whole (full sync); this is fine for servers with incremental sync too.
+- A file is open once per daemon, even when several clients opened it (reference count):
+  `didClose` goes out when the last client closes it. A `change` from any client updates the shared text.
+- A new request of the same method for the same file from the same client cancels the previous one
+  (`$/cancelRequest`); the cancelled one gets error `-32800`. A server answer with `ContentModified`
+  (`-32801`) reaches the client as an error with the same code.
+- Request timeout — 15 s (error `-32803`, `RequestFailed`).
+- `changes` (`rename`, `applyCodeAction`) apply in order. A path can appear several times: the edits of each
+  entry refer to the text after the previous entries. Within an entry the edits refer to one text and do not
+  overlap, as `TextEdit[]` in LSP. Creating, renaming and deleting files is not supported: such a server answer
+  is error `-32803`.
+- `formatting` — `textDocument/formatting` with `{tabSize, insertSpaces}`. A server without
+  `documentFormattingProvider` — error `-32601`.
+- `codeActions` — `textDocument/codeAction` for `range`. `context.diagnostics` gets the file's current
+  diagnostics that intersect `range` (as the server sent them), `context.only` gets `only` when given. The
+  daemon remembers the answer's actions for this client under their `id`; each new `codeActions` of the client
+  replaces the previous set. A server without `codeActionProvider` — `-32601`.
+- `applyCodeAction` — the edits of an action from the client's last `codeActions`. An action without `edit` is
+  first resolved through `codeAction/resolve` when the server supports it. Then its `edit` is taken; if the action
+  has a command (or is a bare `Command`), the daemon runs `workspace/executeCommand` and appends after `edit` all
+  `workspace/applyEdit` the server sent during the command (the server gets `{applied: true}`). The mod applies
+  the result to open editors or to disk and then sends `change`/`save` as usual. An unknown `id` — `-32602`, a
+  disabled action (`disabled`) — `-32803`. A `workspace/applyEdit` outside `applyCodeAction` gets
   `{applied: false, failureReason}`.
 
-## Сообщения демона
+## Daemon messages
 
 - `{"method": "diagnostics", "params": {"path", "items": [{range, severity, message, source?, code?}]}}` —
-  каждому клиенту, при каждом `publishDiagnostics`. Подключившийся клиент сразу получает все
-  текущие диагностики.
-  Серверы без `publishDiagnostics` (TypeScript 7 отвечает только на `textDocument/diagnostic`) демон
-  опрашивает сам: после `open` и `change` (пауза 200 мс) и по `workspace/diagnostic/refresh`. Клиент получает
-  те же сообщения `diagnostics`; закрытый файл такого сервера получает пустой список.
-- `{"method": "status", "params": {"servers": [{name, root, state, message?}]}}` — при смене
-  состояния сервера и сразу после подключения; `state`: `starting`, `ready`, `restarting`, `failed`, `stopped`,
-  `missing` (пакет сервера не установлен; поле `package` — что ставить).
+  to each client, on each `publishDiagnostics`. A client that connects gets all current diagnostics at once.
+  The daemon polls servers without `publishDiagnostics` itself (TypeScript 7 answers only
+  `textDocument/diagnostic`): after `open` and `change` (a 200 ms pause) and on `workspace/diagnostic/refresh`.
+  The client gets the same `diagnostics` messages; a closed file of such a server gets an empty list.
+- `{"method": "status", "params": {"servers": [{name, root, state, message?}]}}` — when a server's state changes
+  and right after connecting; `state`: `starting`, `ready`, `restarting`, `failed`, `stopped`,
+  `missing` (the server's package is not installed; the `package` field says what to install).
 
-## Серверы
+## Servers
 
-Серверы — пакеты LSP релиза, ставятся по требованию (`herdr-tools lsp install <package>`). PATH пользователя не нужен.
+The servers are the release's LSP packages, installed on demand (`herdr-tools lsp install <package>`). The user's
+PATH is not needed.
 
-| Сервер | Языки (`languageId`) | Команда | Корень проекта (ближайший вверх) |
+| Server | Languages (`languageId`) | Command | Project root (nearest upward) |
 |---|---|---|---|
-| gopls | `go` | пакет `gopls`: `gopls` | самый верхний `go.work`, иначе `go.mod` |
-| typescript (TS 7, нативный) | `typescript`, `typescriptreact`, `javascript`, `javascriptreact` | пакет `typescript`: `tsc --lsp --stdio` | `tsconfig.json`, `jsconfig.json`, `package.json` |
+| gopls | `go` | package `gopls`: `gopls` | the topmost `go.work`, otherwise `go.mod` |
+| typescript (TS 7, native) | `typescript`, `typescriptreact`, `javascript`, `javascriptreact` | package `typescript`: `tsc --lsp --stdio` | `tsconfig.json`, `jsconfig.json`, `package.json` |
 | basedpyright | `python` | `basedpyright-langserver --stdio` | `pyproject.toml`, `pyrightconfig.json`, `setup.py`, `setup.cfg`, `requirements.txt` |
-| vscode-json | `json`, `jsonc` | `vscode-json-language-server --stdio` | `.git`, иначе папка файла |
-| vscode-css | `css`, `scss`, `less` | `vscode-css-language-server --stdio` | `.git`, иначе папка файла |
-| vscode-html | `html` | `vscode-html-language-server --stdio` | `.git`, иначе папка файла |
-| yaml | `yaml` | `yaml-language-server --stdio` | `.git`, иначе папка файла |
-| bash | `shellscript` | `bash-language-server start` | `.git`, иначе папка файла |
+| vscode-json | `json`, `jsonc` | `vscode-json-language-server --stdio` | `.git`, otherwise the file's folder |
+| vscode-css | `css`, `scss`, `less` | `vscode-css-language-server --stdio` | `.git`, otherwise the file's folder |
+| vscode-html | `html` | `vscode-html-language-server --stdio` | `.git`, otherwise the file's folder |
+| yaml | `yaml` | `yaml-language-server --stdio` | `.git`, otherwise the file's folder |
+| bash | `shellscript` | `bash-language-server start` | `.git`, otherwise the file's folder |
 
-Корень не найден — папка файла. Один процесс сервера на пару (сервер, корень).
+No root found — the file's folder. One server process per pair (server, root).
 
-Жизненный цикл сервера: `initialize` (rootUri, workspaceFolders, клиентские capabilities с
+Server life cycle: `initialize` (rootUri, workspaceFolders, client capabilities with
 `positionEncodings: ["utf-16"]`, `publishDiagnostics`, `hierarchicalDocumentSymbolSupport`,
-`formatting`, `codeAction` с `codeActionLiteralSupport` (`quickfix`, `refactor`, `refactor.extract`,
+`formatting`, `codeAction` with `codeActionLiteralSupport` (`quickfix`, `refactor`, `refactor.extract`,
 `refactor.inline`, `refactor.rewrite`, `source`, `source.organizeImports`, `source.fixAll`),
 `isPreferredSupport`, `disabledSupport`, `dataSupport`, `resolveSupport: {properties: ["edit"]}`,
-`workspace.applyEdit`, `workspaceEdit.documentChanges` без `resourceOperations`),
-`initialized`, затем документы. Падение: перезапуск с паузой 1, 2, 4… до 30 с и повторным
-открытием документов; пять падений за 3 минуты — `failed`. Сервер без открытых документов
-15 минут — `shutdown` + `exit`. Запросы сервера к клиенту (`workspace/configuration`,
-`client/registerCapability`, `window/workDoneProgress/create`) получают пустые корректные ответы.
+`workspace.applyEdit`, `workspaceEdit.documentChanges` without `resourceOperations`),
+`initialized`, then the documents. Crash: restart with a pause of 1, 2, 4… up to 30 s and the documents opened
+again; five crashes in 3 minutes — `failed`. A server without open documents for 15 minutes — `shutdown` + `exit`.
+The server's requests to the client (`workspace/configuration`, `client/registerCapability`,
+`window/workDoneProgress/create`) get empty valid answers.

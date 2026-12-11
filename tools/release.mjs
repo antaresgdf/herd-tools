@@ -18,6 +18,7 @@ import { writeShared } from "./sync-shared.mjs";
 export const REPO = "antaresgdf/herdr-tools";
 const DIST = join(ROOT, "dist");
 const PIN = join(ROOT, "shared", "release.js");
+const CHANGELOG = join(ROOT, "CHANGELOG.md");
 
 export const releaseURL = (version) => `https://github.com/${REPO}/releases/download/v${version}`;
 
@@ -46,11 +47,29 @@ export function distProblem(version, names) {
   return null;
 }
 
+/** The notes of version in CHANGELOG.md's text: its "## [version]" section without the heading, or null. */
+export function changelogNotes(text, version) {
+  const lines = text.split("\n");
+  const start = lines.findIndex((l) => l.startsWith(`## [${version}]`));
+  if (start < 0) return null;
+  const end = lines.findIndex((l, i) => i > start && (l.startsWith("## ") || /^\[[^\]]+\]: /.test(l)));
+  const body = lines.slice(start + 1, end < 0 ? lines.length : end).join("\n").trim();
+  return body || null;
+}
+
+/** The release notes of version from CHANGELOG.md; throws when it has none. */
+function notes(v) {
+  const text = changelogNotes(readFileSync(CHANGELOG, "utf8"), v);
+  if (!text) throw new Error(`CHANGELOG.md has no notes for ${v}: add a "## [${v}]" section`);
+  return text;
+}
+
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const version = () => readFileSync(join(ROOT, "VERSION"), "utf8").trim();
 
 function pin() {
   const v = version();
+  notes(v);
   const problem = distProblem(v, readdirSync(DIST));
   if (problem) throw new Error(problem);
   writeFileSync(PIN, releaseModule(v, sha256(join(DIST, "SHA256SUMS"))));
@@ -60,6 +79,7 @@ function pin() {
 
 function publish() {
   const v = version();
+  const body = notes(v);
   const names = readdirSync(DIST);
   const problem = distProblem(v, names);
   if (problem) throw new Error(problem);
@@ -73,7 +93,7 @@ function publish() {
   if (git("rev-parse", "@{upstream}") !== head) throw new Error("push this commit first: the gallery and the tag must see it");
   const files = names.filter((n) => n.endsWith(".tar.gz") || n === "SHA256SUMS").map((n) => join(DIST, n));
   execFileSync("gh", ["release", "create", `v${v}`, "--repo", REPO, "--target", head, "--title", `herdr-tools ${v}`,
-    "--notes", `The programs of herdr-tools ${v}. The mods install them: add the layout as its README says.`, ...files], { stdio: "inherit" });
+    "--notes", `${body}\n\nThe programs of herdr-tools ${v}. The mods install them: add the layout as its README says.`, ...files], { stdio: "inherit" });
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

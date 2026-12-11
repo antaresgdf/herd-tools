@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in herdr-tools does not work as the documentation says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [Troubleshooting](https://github.com/antaresgdf/herdr-tools/blob/master/docs/troubleshooting.md) first.
+        Report a vulnerability privately through the Security tab, not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. New task…
+        2. …
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: herdr-tools doctor
+      description: The output of `herdr-tools doctor` and `ws version -json`.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: herdr
+    attributes:
+      label: Herdr version
+      placeholder: "0.1.21"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options: [macOS arm64, macOS x86_64, Linux arm64, Linux x86_64]
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Install, ws CLI, Repos panel and dialogs (ws-git), Sidebar, Editor (code), Language servers, "Agents, limits, activity", Docs]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and screenshots
+      description: Notifications, the dialog's error, `~/.local/state/herdr-tools/lspd.log` for language servers.
