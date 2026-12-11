@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { PLATFORMS, ROOT } from "./dist.mjs";
 import { writeShared } from "./sync-shared.mjs";
 
-export const REPO = "antaresgdf/herd-tools";
+export const REPO = "antaresgdf/herdr-tools";
 const DIST = join(ROOT, "dist");
 const PIN = join(ROOT, "shared", "release.js");
 

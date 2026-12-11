@@ -16,10 +16,10 @@
 Скопируйте строку и отдайте её агенту в Herdr (Claude Code, Codex):
 
 ```
-Read ~/.config/herdr-app/AGENTS.md, then add this layout: herdr.dev/layouts/antaresgdf/herd-tools
+Read ~/.config/herdr-app/AGENTS.md, then add this layout: herdr.dev/layouts/antaresgdf/herdr-tools
 ```
 
-Пока записи нет в галерее, вместо адреса herdr.dev подойдёт `github.com/antaresgdf/herd-tools`.
+Пока записи нет в галерее, вместо адреса herdr.dev подойдёт `github.com/antaresgdf/herdr-tools`.
 
 Агент действует по правилам галереи Herdr. Он читает файлы и предупреждает, что моды ходят в сеть и запускают
 программы. Потом копирует в `~/.config/herdr-app/` layout `herdr-ws` и шесть модов из `mods/`, проверяет их
@@ -29,7 +29,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout: herdr.dev/layouts/anta
 «merge keys.json from that repository into mine». Занятые вами клавиши он без вашего ответа не заменяет.
 
 Дальше моды ставят программы сами. При первом запуске они находят, что CLI нет, и скачивают релиз из
-[GitHub Releases](https://github.com/antaresgdf/herd-tools/releases) — тот, что записан в `release.js` модов. Скачанный
+[GitHub Releases](https://github.com/antaresgdf/herdr-tools/releases) — тот, что записан в `release.js` модов. Скачанный
 `SHA256SUMS` должен иметь SHA-256 из `release.js`, а архив — хэш из `SHA256SUMS`. Поэтому ставятся ровно те
 программы, которые названы в прочитанных агентом файлах. О ходе установки говорят уведомления Herdr.
 
@@ -146,7 +146,7 @@ make publish   # gh release create v<VERSION> с архивами и SHA256SUMS 
 `make publish` отказывает, если `release.js` не называет текущий `dist/`, есть незакоммиченное или коммит не
 запушен. `make install` и `make check` пересобирают `dist/` только для этого компьютера: после них снова
 `make release` (сборка воспроизводима, `release.js` не изменится). Нужен `gh`, вошедший в GitHub. Галерея Herdr находит репозиторий по теме `herdr-layout`
-(`gh repo edit antaresgdf/herd-tools --add-topic herdr-layout`) и показывает его в течение часа.
+(`gh repo edit antaresgdf/herdr-tools --add-topic herdr-layout`) и показывает его в течение часа.
 
 Версия релиза — в `VERSION`. API между модами и CLI — `API` в `ws/internal/version` и `shared/tools.js`:
 поднимайте обе вместе при любом изменении команд или JSON, которое старый мод прочитал бы неверно.

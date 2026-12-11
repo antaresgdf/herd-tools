@@ -5,8 +5,8 @@ import { RELEASE } from "../shared/release.js";
 
 test("release.js names the GitHub release of the version and the SHA-256 of its SHA256SUMS", () => {
   const text = releaseModule("1.2.3", "ab".repeat(32));
-  assert.deepEqual(readPin(text), { version: "1.2.3", url: "https://github.com/antaresgdf/herd-tools/releases/download/v1.2.3", sums: "ab".repeat(32) });
-  assert.equal(releaseURL("1.2.3"), "https://github.com/antaresgdf/herd-tools/releases/download/v1.2.3");
+  assert.deepEqual(readPin(text), { version: "1.2.3", url: "https://github.com/antaresgdf/herdr-tools/releases/download/v1.2.3", sums: "ab".repeat(32) });
+  assert.equal(releaseURL("1.2.3"), "https://github.com/antaresgdf/herdr-tools/releases/download/v1.2.3");
 });
 
 test("the mods' release.js is one make release wrote", () => {
