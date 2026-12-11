@@ -105,8 +105,8 @@ const rules = `Write the git commit message for the staged changes below.
 
 Rules:
 - Answer with the commit message only: no preamble, no code fences, no quotes.
-- First line: a summary of at most 72 characters in the imperative mood, such as "Add" or "Fix".
-- When the change needs it: a blank line, then a body wrapped at 72 characters that says what changed and why.
+- First line: a summary in the imperative mood, such as "Add" or "Fix".
+- When the change needs it: a blank line, then a body that says what changed and why.
 - Match the format of the recent commit messages below exactly: when they start with a prefix such as "feat:", "fix(api):" or a ticket id, start yours the same way; write in their language and capitalization. Without recent commits, follow these rules alone.
 - Follow the commit conventions below when there are any.
 - Describe only what the diff and the author's hint show; do not invent reasons.`

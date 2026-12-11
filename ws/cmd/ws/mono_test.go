@@ -131,6 +131,19 @@ func TestCLILocalRepository(t *testing.T) {
 	if code, out, _ := ws(t, "-C", f.Root, "push", "-t", "T-1"); code != 0 || !strings.Contains(out, "local: skipped, no origin") {
 		t.Fatalf("push: %d %q", code, out)
 	}
+	// An origin added later serves the task at once.
+	remote := filepath.Join(f.Base, "remotes", "local.git")
+	testutil.Git(t, f.Base, "init", "--quiet", "--bare", remote)
+	if code, out, errs := ws(t, "-C", f.Root, "repo", "origin", "local"); code != 2 {
+		t.Fatalf("origin without a URL: %d %q %q", code, out, errs)
+	}
+	code, out, errs = ws(t, "-C", f.Root, "repo", "origin", "-json", "local", remote)
+	if code != 0 || !strings.Contains(out, `"origin": "`+remote+`"`) || !strings.Contains(out, `"url": "`+remote+`"`) {
+		t.Fatalf("repo origin: %d %q %q", code, out, errs)
+	}
+	if code, out, _ := ws(t, "-C", f.Root, "push", "-t", "T-1"); code != 0 || !strings.Contains(out, "local: pushed 1 commit(s) of T-1") {
+		t.Fatalf("push after origin: %d %q", code, out)
+	}
 }
 
 func TestCLIAgents(t *testing.T) {

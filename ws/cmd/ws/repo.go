@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -142,6 +143,13 @@ func (c *cli) commit(args []string) error {
 	return nil
 }
 
+// branchesReport is the JSON of ws branches.
+type branchesReport struct {
+	Repo     string        `json:"repo"`
+	Origin   string        `json:"origin"` // "" when the repository has none
+	Branches []refs.Branch `json:"branches"`
+}
+
 func (c *cli) branches(args []string) error {
 	f := c.repoFlags("branches", "")
 	t, err := c.target(f, args)
@@ -152,9 +160,14 @@ func (c *cli) branches(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *f.asJSON {
-		return c.printJSON(list)
+	origin, err := gitx.OriginURL(c.ctx, t.Dir)
+	if err != nil {
+		return err
 	}
+	if *f.asJSON {
+		return c.printJSON(branchesReport{Repo: t.Repo, Origin: origin, Branches: list})
+	}
+	_, _ = fmt.Fprintf(c.stdout, "origin: %s\n", cmp.Or(origin, "none"))
 	tw := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
 	for _, b := range list {
 		mark := " "

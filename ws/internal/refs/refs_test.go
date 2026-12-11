@@ -129,3 +129,16 @@ func TestTags(t *testing.T) {
 		t.Fatal("the local tag must go")
 	}
 }
+
+// A tag message longer than one argument may be (about 1 MB on macOS) is kept whole.
+func TestTagLongMessage(t *testing.T) {
+	f := testutil.NewProject(t, `{}`, "api")
+	dir := filepath.Join(f.Root, "api")
+	message := "Release 2.0\n\n" + strings.Repeat("a note of the release\n", 2<<20/22)
+	if err := refs.CreateTag(ctx, dir, "v2.0", "HEAD", message); err != nil {
+		t.Fatal(err)
+	}
+	if got := testutil.Git(t, dir, "tag", "-l", "--format=%(contents)", "v2.0"); strings.TrimRight(got, "\n") != strings.TrimRight(message, "\n") {
+		t.Fatalf("message %d bytes, want %d", len(got), len(message))
+	}
+}

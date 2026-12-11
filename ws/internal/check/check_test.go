@@ -121,7 +121,7 @@ func TestMissingCloneIsCloned(t *testing.T) {
 }
 
 func TestMissingCloneWithoutURLHasNoFix(t *testing.T) {
-	f := testutil.NewProject(t, `{}`, "api", "web")
+	f := testutil.NewProject(t, `{"repos":{"web":{"url":""}}}`, "api", "web")
 	if err := os.RemoveAll(filepath.Join(f.Root, "web")); err != nil {
 		t.Fatal(err)
 	}

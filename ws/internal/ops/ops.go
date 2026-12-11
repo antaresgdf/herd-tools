@@ -238,6 +238,12 @@ func Push(ctx context.Context, targets []Target, opts PushOptions) []Outcome {
 		if p.Upstream == "" {
 			args = append(args, "--set-upstream", "origin", p.Branch)
 		}
+		// Once an empty origin has a branch, tasks take their base from
+		// origin/HEAD, which a push does not set: ask origin for it.
+		filled, err := gitx.OriginHasBranches(ctx, t.Dir)
+		if err != nil {
+			return Outcome{}, err
+		}
 		if _, err := gitx.Run(ctx, t.Dir, args...); err != nil {
 			return Outcome{}, err
 		}
@@ -245,7 +251,13 @@ func Push(ctx context.Context, targets []Target, opts PushOptions) []Outcome {
 		if opts.DryRun {
 			verb = "would push"
 		}
-		return Outcome{Message: fmt.Sprintf("%s %d commit(s) of %s", verb, p.Commits, p.Branch)}, nil
+		msg := fmt.Sprintf("%s %d commit(s) of %s", verb, p.Commits, p.Branch)
+		if !filled && !opts.DryRun {
+			if _, err := gitx.Run(ctx, t.Dir, "remote", "set-head", "origin", "--auto"); err != nil {
+				msg += "; origin has no default branch yet, so new tasks have no base: push it"
+			}
+		}
+		return Outcome{Message: msg}, nil
 	})
 }
 

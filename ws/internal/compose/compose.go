@@ -33,7 +33,8 @@ type Listing struct {
 // RepoInfo is a listed repository.
 type RepoInfo struct {
 	Name    string   `json:"name"`
-	URL     string   `json:"url"`
+	URL     string   `json:"url"`    // in .ws.json: where a new clone comes from
+	Origin  string   `json:"origin"` // origin of the main checkout: where fetch and push go; "" for none
 	Setup   []string `json:"setup"`
 	Copy    []string `json:"copy"`
 	Missing bool     `json:"missing"` // no main checkout on disk
@@ -65,6 +66,9 @@ func List(ctx context.Context, p *project.Project) (*Listing, error) {
 				return nil, err
 			}
 			info.Unborn = !born
+			if info.Origin, err = gitx.OriginURL(ctx, p.RepoDir(name)); err != nil {
+				return nil, err
+			}
 		}
 		for _, t := range tasks {
 			if _, ok := t.State.Repos[name]; ok {
@@ -264,21 +268,19 @@ func multi(root string) error {
 }
 
 // Settings are the changes Set makes; nil fields stay as they are, and an
-// empty Setup clears it.
+// empty Setup clears it. URL changes .ws.json only: SetOrigin changes origin
+// too.
 type Settings struct {
+	URL   *string
 	Setup *[]string
 	Copy  *[]string
 }
 
 // Set changes the settings of the listed repository name.
 func Set(root, name string, s Settings) (*project.Project, error) {
-	return project.Update(root, func(c *project.Config) error {
-		rc, ok := c.Repos[name]
-		if c.Root != nil {
-			rc, ok = *c.Root, name == filepath.Base(root)
-		}
-		if !ok {
-			return fmt.Errorf("%s is not in the project", name)
+	return updateRepo(root, name, func(rc *project.RepoConfig) {
+		if s.URL != nil {
+			rc.URL = *s.URL
 		}
 		if s.Setup != nil {
 			rc.Setup = *s.Setup
@@ -292,6 +294,21 @@ func Set(root, name string, s Settings) (*project.Project, error) {
 				rc.Copy = nil
 			}
 		}
+	})
+}
+
+// updateRepo changes the settings of the listed repository name with fn:
+// the root's in a monorepo.
+func updateRepo(root, name string, fn func(*project.RepoConfig)) (*project.Project, error) {
+	return project.Update(root, func(c *project.Config) error {
+		rc, ok := c.Repos[name]
+		if c.Root != nil {
+			rc, ok = *c.Root, name == filepath.Base(root)
+		}
+		if !ok {
+			return fmt.Errorf("%s is not in the project", name)
+		}
+		fn(&rc)
 		if c.Root != nil {
 			c.Root = &rc
 		} else {
@@ -299,6 +316,53 @@ func Set(root, name string, s Settings) (*project.Project, error) {
 		}
 		return nil
 	})
+}
+
+// SetOrigin points origin of the listed repository name at url and records
+// url in .ws.json, so new clones come from it too. Git must reach url first:
+// nothing changes when it does not. Tasks follow at once, as worktrees share
+// their main checkout's remotes. When url has branches they are fetched and
+// origin/HEAD is set, so tasks find their base.
+func SetOrigin(ctx context.Context, p *project.Project, name, url string) (*project.Project, error) {
+	if !slices.Contains(p.Repos, name) {
+		return nil, fmt.Errorf("%s is not in the project", name)
+	}
+	if url == "" {
+		return nil, errors.New("give the URL of origin")
+	}
+	dir := p.RepoDir(name)
+	old, err := gitx.OriginURL(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	branches, err := gitx.RemoteHasBranches(ctx, dir, url)
+	if err != nil {
+		return nil, fmt.Errorf("cannot reach %s: %w", url, err)
+	}
+	if err := gitx.SetOrigin(ctx, dir, url); err != nil {
+		return nil, err
+	}
+	np, err := updateRepo(p.Root, name, func(rc *project.RepoConfig) { rc.URL = url })
+	if err != nil {
+		undo := gitx.RemoveOrigin
+		if old != "" {
+			undo = func(ctx context.Context, dir string) error { return gitx.SetOrigin(ctx, dir, old) }
+		}
+		if uerr := undo(ctx, dir); uerr != nil {
+			return nil, fmt.Errorf("%w\norigin of %s is now %s; set it back by hand: %w", err, name, url, uerr)
+		}
+		return nil, err
+	}
+	if !branches {
+		return np, nil
+	}
+	if _, err := gitx.Run(ctx, dir, "fetch", "--quiet", "origin"); err != nil {
+		return nil, fmt.Errorf("origin of %s is now %s, but fetching it failed: %w", name, url, err)
+	}
+	if _, err := gitx.Run(ctx, dir, "remote", "set-head", "origin", "--auto"); err != nil {
+		return nil, fmt.Errorf("origin of %s is now %s, but its default branch is unknown: %w", name, url, err)
+	}
+	return np, nil
 }
 
 // TasksChoice says what removing a repository does to the tasks that have a

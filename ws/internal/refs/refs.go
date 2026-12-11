@@ -213,7 +213,8 @@ func CreateTag(ctx context.Context, dir, name, rev, message string) error {
 	if !ok {
 		return fmt.Errorf("%q is not a commit", rev)
 	}
-	_, err = gitx.Run(ctx, dir, "tag", "--annotate", "--message", message, "--end-of-options", name, hash)
+	// From stdin: an argument has the system's size limit, a message has none.
+	_, err = gitx.RunInput(ctx, dir, message, "tag", "--annotate", "--file=-", "--end-of-options", name, hash)
 	return err
 }
 

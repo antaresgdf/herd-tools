@@ -39,7 +39,7 @@ const REPO_TABS = [
 const SHAPES = {
   log: (d) => Array.isArray(d?.commits),
   changes: (d) => Array.isArray(d?.files),
-  branches: Array.isArray,
+  branches: (d) => Array.isArray(d?.branches) && typeof d?.origin === "string",
   tags: Array.isArray,
   commit: (d) => Array.isArray(d?.files),
   diff: (d) => Array.isArray(d?.lines),
@@ -50,7 +50,7 @@ export class Nav {
   // dir: task or project root. inTask: dir is a task root.
   // ws(args, timeout?): runs ws in dir; resolves with its JSON, rejects with a message.
   // call(args, timeout): runs ws in dir; resolves with {ok, error}.
-  // inputs: text states made in the panel's init {commit (a textarea), tagName, tagMessage}.
+  // inputs: text states made in the panel's init {commit (a textarea), tagName, tagMessage, origin}.
   // close(cx): leaves the screens. first: the first screen.
   constructor({ dir, inTask, ws, call, inputs, close }, first, cx) {
     this.dir = dir;

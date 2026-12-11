@@ -183,6 +183,7 @@ export default class WsTasks extends View {
       commit,
       tagName: InputState.new({ placeholder: "Tag name, such as v1.2.0" }),
       tagMessage: InputState.new({ placeholder: "Message (default: the tag name)" }),
+      origin: InputState.new({ placeholder: "URL of origin, such as git@host:group/repo.git" }),
     };
     for (const input of Object.values(this.inputs)) input.on("change", (_e, cx) => cx.notify());
     if (checking()) return;
@@ -321,7 +322,7 @@ export default class WsTasks extends View {
                 .when(!s.error && s.unpushed > 0, (el) => el.child(badge(`↑${s.unpushed}`, t.working, `${s.unpushed} commits for ws push`)))
                 .when(!s.error && changes > 0, (el) => el.child(badge(`●${changes}`, t.working, `${s.changed} changed, ${s.untracked} untracked files`)))
                 .when(!s.error && Boolean(s.unborn), (el) => el.child(badge("no commits", t.dim, "No commits yet. Tasks branch from the first commit: commit here, or make an empty one in Repositories…")))
-                .when(!s.error && !s.unborn && Boolean(s.local), (el) => el.child(badge("local", t.dim, "No origin: ws fetch, pull and push skip this repository")))
+                .when(!s.error && !s.unborn && Boolean(s.local), (el) => el.child(badge("local", t.dim, "No origin: ws fetch, pull and push skip this repository. Add one on its Branches tab")))
                 .when(!s.error && Boolean(s.base_error), (el) => el.child(badge("no base", t.blocked, s.base_error))))
               .child(div().text_size(11).truncate().text_color(s.error ? t.blocked : t.dim)
                 .child(s.error || (s.detached ? "(detached)" : s.branch))))

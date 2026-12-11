@@ -62,11 +62,12 @@ func NewProject(t *testing.T, config string, repos ...string) *Fixture {
 	return f
 }
 
-// AddRepo clones a new repository into the root and lists it in .ws.json.
+// AddRepo clones a new repository into the root and lists it in .ws.json
+// with its remote as URL.
 func (f *Fixture) AddRepo(t *testing.T, name string) {
 	t.Helper()
 	f.CloneRepo(t, name)
-	f.list(t, name)
+	f.list(t, name, f.Remote(name))
 }
 
 // InitRepo makes name in the root a new repository without origin and
@@ -78,12 +79,13 @@ func (f *Fixture) InitRepo(t *testing.T, name string) string {
 		t.Fatal(err)
 	}
 	Git(t, dir, "init", "--quiet")
-	f.list(t, name)
+	f.list(t, name, "")
 	return dir
 }
 
-// list adds name to the repos of .ws.json.
-func (f *Fixture) list(t *testing.T, name string) {
+// list adds name to the repos of .ws.json, with url unless it is empty or
+// the config names one.
+func (f *Fixture) list(t *testing.T, name, url string) {
 	t.Helper()
 	path := filepath.Join(f.Root, ".ws.json")
 	data, err := os.ReadFile(path)
@@ -98,9 +100,14 @@ func (f *Fixture) list(t *testing.T, name string) {
 	if repos == nil {
 		repos = map[string]any{}
 	}
-	if _, ok := repos[name]; !ok {
-		repos[name] = map[string]any{}
+	rc, _ := repos[name].(map[string]any)
+	if rc == nil {
+		rc = map[string]any{}
 	}
+	if _, ok := rc["url"]; !ok && url != "" {
+		rc["url"] = url
+	}
+	repos[name] = rc
 	cfg["repos"] = repos
 	out, err := json.Marshal(cfg)
 	if err != nil {

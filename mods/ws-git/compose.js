@@ -20,7 +20,7 @@ const PROFILES = [
   { key: "commit", title: "Commit messages", hint: "Writes a message of the staged changes (✦ in Changes). Not chosen: the task agent with effort low." },
 ];
 
-const NET_TIMEOUT = 300_000; // clone
+const NET_TIMEOUT = 300_000; // clone, set origin (ls-remote and fetch)
 const FIX_TIMEOUT = 600_000; // a fix may run ws up with setup commands
 
 export class Composition {
@@ -35,7 +35,7 @@ export class Composition {
     this.busy = null;
     this.error = null;
     this.notice = null;
-    this.editing = null; // {name, setup: InputState}
+    this.editing = null; // {name, setup: InputState, origin: InputState, was: {setup, origin}}
     this.removing = null; // {name, tasks: null | "keep" | "remove", trash, check, busy, error}
     this.url = InputState.new({ placeholder: "URL to clone, such as git@host:group/repo.git" });
     this.url.on("change", (_e, cx) => cx.notify());
@@ -83,21 +83,27 @@ export class Composition {
     });
   }
 
-  // change runs one ws command that changes the project, then reloads.
+  // change runs ws commands that change the project, one after another until
+  // one fails, then reloads. args is one command, or a list of them.
   change(label, args, cx, { timeout, done } = /** @type {{ timeout?: number, done?: (result: import("herdr").ExecResult) => void }} */ ({})) {
     if (this.busy) return;
+    const steps = /** @type {string[][]} */ (Array.isArray(args[0]) ? args : [args]);
     this.busy = label;
     this.error = null;
     this.notice = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const r = await ws(this.root, args, this.opts(timeout));
+        let r = /** @type {import("herdr").ExecResult | null} */ (null);
+        for (const step of steps) {
+          r = await ws(this.root, step, this.opts(timeout));
+          if (r.code !== 0) break;
+          setShared(COMPOSE_CHANGED, Date.now());
+        }
         if (r.code !== 0) {
           const res = json(r);
           this.error = res?.error || failure(r);
         } else {
-          setShared(COMPOSE_CHANGED, Date.now());
           done?.(r);
         }
       } catch (e) {
@@ -181,14 +187,36 @@ export class Composition {
     });
   }
 
+  // edit opens the settings of a repository: its origin, when it has a
+  // checkout, and its setup.
   edit(repo) {
-    this.editing = { name: repo.name, setup: InputState.new({ value: unwords(repo.setup), placeholder: "Setup of a new worktree, such as npm ci; empty for none" }) };
-    this.editing.setup.focus();
+    const was = { setup: unwords(repo.setup), origin: repo.origin };
+    this.editing = {
+      name: repo.name, missing: repo.missing, was,
+      origin: InputState.new({ value: was.origin, placeholder: "URL of origin, such as git@host:group/repo.git" }),
+      setup: InputState.new({ value: was.setup, placeholder: "Setup of a new worktree, such as npm ci; empty for none" }),
+    };
+    for (const input of [this.editing.origin, this.editing.setup]) input.on("change", (_e, cx) => cx.notify());
+    (repo.missing ? this.editing.setup : this.editing.origin).focus();
   }
 
-  saveSetup(cx) {
-    const { name, setup } = this.editing;
-    this.change(`Saving the setup of ${name}…`, ["repo", "set", "-setup", JSON.stringify(words(setup.value())), name], cx, {
+  // editSteps are the ws commands that save the edited settings: ws repo
+  // origin checks the URL with git before it changes anything.
+  editSteps() {
+    const { name, origin, setup, was, missing } = this.editing;
+    const url = origin.value().trim();
+    return [
+      ...(!missing && url && url !== was.origin ? [["repo", "origin", "--", name, url]] : []),
+      ...(setup.value().trim() !== was.setup ? [["repo", "set", "-setup", JSON.stringify(words(setup.value())), name]] : []),
+    ];
+  }
+
+  saveEdit(cx) {
+    const steps = this.editSteps();
+    if (!steps.length) return;
+    const checking = steps[0][1] === "origin";
+    this.change(checking ? `Checking ${steps[0][4]}…` : `Saving the setup of ${this.editing.name}…`, steps, cx, {
+      timeout: checking ? NET_TIMEOUT : undefined,
       done: () => { this.editing = null; },
     });
   }
@@ -381,22 +409,27 @@ export class Composition {
               .tooltip("Tasks branch from a commit: they wait for the first one").child("no commits yet")))
             .when(r.tasks.length > 0, (el) => el.child(div().text_size(11).truncate().text_color(t.dim)
               .tooltip(`Tasks with a worktree of it: ${r.tasks.join(", ")}`).child(plural(r.tasks.length, "task")))))
-          .child(div().text_size(11).truncate().text_color(t.dim).child(r.url || "no URL"))
+          .child(div().id(`ws-url-${r.name}`).text_size(11).truncate().text_color(t.dim)
+            .tooltip(r.missing ? "New clones come from this URL" : "Origin: fetch and push go here")
+            .child(r.missing ? r.url || "no URL" : r.origin || "no origin"))
           .when(!editing, (el) => el.child(div().text_size(11).truncate().text_color(t.dim)
             .child(r.setup.length ? `setup: ${unwords(r.setup)}` : "no setup")))
           .when(r.copy.length > 0, (el) => el.child(div().text_size(11).truncate().text_color(t.dim)
             .tooltip(r.copy.join("\n")).child(`copy: ${r.copy.join(", ")}`))))
         .when(r.unborn, (el) => el.child(button(t, `ws-first-commit-${r.name}`, "Empty first commit", (_e, cx) => this.firstCommit(r.name, cx),
           { disabled: busy, tooltip: "Lets tasks start now; staged and other files stay as they are. Or commit your files in the Repos panel." })))
-        .child(iconButton(t, `ws-edit-${r.name}`, "mods/workspace-chrome/square-pen.svg", `Edit the setup of ${r.name}`,
+        .child(iconButton(t, `ws-edit-${r.name}`, "mods/workspace-chrome/square-pen.svg", r.missing ? `Edit the setup of ${r.name}` : `Edit the origin and setup of ${r.name}`,
           () => this.edit(r), { disabled: busy }))
         .when(!this.listing.mono, (el) => el.child(iconButton(t, `ws-rm-${r.name}`, "mods/workspace-chrome/x.svg", `Remove ${r.name} from the project…`,
           (_e, cx) => this.startRemove(r.name, cx), { disabled: busy || this.listing.repos.length < 2 }))))
       .when(editing, (el) => el.child(v_flex().gap(6)
+        .when(!r.missing, (el) => el
+          .child(field(t, `ws-origin-${r.name}`, this.editing.origin, `Origin of ${r.name}`))
+          .child(note(t, "Git checks a new URL first. .ws.json records it for new clones, and every task uses it at once.", t.dim)))
         .child(field(t, `ws-setup-${r.name}`, this.editing.setup, `Setup of ${r.name}`))
         .child(h_flex().gap(8).justify_end()
           .child(button(t, "ws-setup-cancel", "Cancel", () => { this.editing = null; this.handle.focus(); }))
-          .child(button(t, "ws-setup-save", "Save", (_e, cx) => this.saveSetup(cx), { kind: "primary", disabled: busy })))));
+          .child(button(t, "ws-setup-save", "Save", (_e, cx) => this.saveEdit(cx), { kind: "primary", disabled: busy || !this.editSteps().length })))));
   }
 
   footer(t) {

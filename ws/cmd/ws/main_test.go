@@ -282,8 +282,18 @@ func TestCLIStageCommitBranchesAndTags(t *testing.T) {
 	if code, out, errs := ws(t, "-C", f.Root, "switch", "-r", "api", "other"); code != 0 || !strings.Contains(out, "on other") {
 		t.Fatalf("switch: %d %q %q", code, out, errs)
 	}
-	if code, out, _ := ws(t, "-C", f.Root, "branches", "-r", "api"); code != 0 || !strings.Contains(out, "* other") {
+	if code, out, _ := ws(t, "-C", f.Root, "branches", "-r", "api"); code != 0 || !strings.Contains(out, "* other") || !strings.Contains(out, "origin: "+f.Remote("api")) {
 		t.Fatalf("branches: %d %q", code, out)
+	}
+	code, out, _ = ws(t, "-C", taskDir, "branches", "--json", "-r", "api")
+	var br struct {
+		Origin   string `json:"origin"`
+		Branches []struct {
+			Name string `json:"name"`
+		} `json:"branches"`
+	}
+	if err := json.Unmarshal([]byte(out), &br); code != 0 || err != nil || br.Origin != f.Remote("api") || len(br.Branches) == 0 {
+		t.Fatalf("branches --json: %d %q %v", code, out, err)
 	}
 
 	if code, _, errs := ws(t, "-C", taskDir, "tag", "-r", "api", "-m", "first", "v1"); code != 0 {

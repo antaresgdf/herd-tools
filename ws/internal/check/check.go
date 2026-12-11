@@ -7,6 +7,7 @@
 package check
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -51,16 +52,17 @@ type Fix struct {
 
 // Kinds of findings.
 const (
-	KindMissingClone = "missing-clone" // a listed repository has no main checkout
-	KindMovedProject = "moved-project" // a task names an old project root
-	KindInvalidTask  = "invalid-task"  // a folder of the tasks folder is not a task of the project
-	KindIncomplete   = "incomplete"    // ws up would add worktrees, links or copies
-	KindUnregistered = "unregistered"  // git does not list a task's worktree
-	KindRetired      = "retired"       // a task keeps a repository the project no longer lists
-	KindStaleLink    = "stale-link"    // a task links a root entry the config no longer names
-	KindStaleRecord  = "stale-record"  // git keeps a record of a task worktree that is gone
-	KindTaskProblem  = "task-problem"  // ws up refuses the task for this reason
-	KindSetup        = "setup-changed" // a worktree last ran another setup than .ws.json names
+	KindMissingClone = "missing-clone"  // a listed repository has no main checkout
+	KindMovedProject = "moved-project"  // a task names an old project root
+	KindInvalidTask  = "invalid-task"   // a folder of the tasks folder is not a task of the project
+	KindIncomplete   = "incomplete"     // ws up would add worktrees, links or copies
+	KindUnregistered = "unregistered"   // git does not list a task's worktree
+	KindRetired      = "retired"        // a task keeps a repository the project no longer lists
+	KindStaleLink    = "stale-link"     // a task links a root entry the config no longer names
+	KindStaleRecord  = "stale-record"   // git keeps a record of a task worktree that is gone
+	KindTaskProblem  = "task-problem"   // ws up refuses the task for this reason
+	KindSetup        = "setup-changed"  // a worktree last ran another setup than .ws.json names
+	KindOrigin       = "origin-differs" // origin of a main checkout is not the URL .ws.json names
 )
 
 // Check compares p with its tasks and the disk. It changes nothing.
@@ -86,7 +88,8 @@ type checker struct {
 
 func (c *checker) add(f Finding) { c.r.Findings = append(c.r.Findings, f) }
 
-// clones reports listed repositories without a main checkout.
+// clones reports listed repositories without a main checkout, and those
+// whose origin is not the URL .ws.json names.
 func (c *checker) clones(ctx context.Context) error {
 	l, err := compose.List(ctx, c.p)
 	if err != nil {
@@ -94,6 +97,7 @@ func (c *checker) clones(ctx context.Context) error {
 	}
 	for _, repo := range l.Repos {
 		if !repo.Missing {
+			c.origin(repo)
 			continue
 		}
 		f := Finding{ID: "clone:" + repo.Name, Kind: KindMissingClone, Repo: repo.Name, Path: c.p.RepoDir(repo.Name)}
@@ -118,6 +122,33 @@ func (c *checker) clones(ctx context.Context) error {
 		c.add(f)
 	}
 	return nil
+}
+
+// origin reports a main checkout whose origin is not the URL in .ws.json.
+// Fetch and push use origin, so the fix records its URL. A checkout without
+// origin gets the URL of .ws.json as origin.
+func (c *checker) origin(repo compose.RepoInfo) {
+	if repo.Origin == "" && repo.URL == "" || sameURL(repo.Origin, repo.URL) {
+		return
+	}
+	f := Finding{ID: "origin:" + repo.Name, Kind: KindOrigin, Repo: repo.Name, Path: c.p.RepoDir(repo.Name)}
+	switch {
+	case repo.Origin == "":
+		f.Message = fmt.Sprintf("has no origin; .ws.json clones it from %s", repo.URL)
+		f.Fix = &Fix{Label: "Set origin to " + repo.URL}
+		f.apply = func(ctx context.Context, p *project.Project, _ io.Writer) error {
+			_, err := compose.SetOrigin(ctx, p, repo.Name, repo.URL)
+			return err
+		}
+	default:
+		f.Message = fmt.Sprintf("origin is %s, but .ws.json clones it from %s", repo.Origin, cmp.Or(repo.URL, "nowhere"))
+		f.Fix = &Fix{Label: "Record " + repo.Origin + " in .ws.json"}
+		f.apply = func(_ context.Context, p *project.Project, _ io.Writer) error {
+			_, err := compose.Set(p.Root, repo.Name, compose.Settings{URL: &repo.Origin})
+			return err
+		}
+	}
+	c.add(f)
 }
 
 // sameURL compares two remote URLs, ignoring a trailing .git or slash.

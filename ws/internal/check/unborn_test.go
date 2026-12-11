@@ -38,7 +38,7 @@ func TestUnbornRepoIsNoFinding(t *testing.T) {
 
 func TestMonorepoCheck(t *testing.T) {
 	f := testutil.NewMono(t)
-	testutil.WriteFile(t, filepath.Join(f.Root, ".ws.json"), `{"root":{}}`)
+	testutil.WriteFile(t, filepath.Join(f.Root, ".ws.json"), `{"root":{"url":"`+f.Remote("Proj")+`"}}`)
 	up(t, f.Root, "T-1")
 	if r := check(t, f.Root); len(r.Findings) > 0 {
 		t.Fatalf("findings %+v", r.Findings)

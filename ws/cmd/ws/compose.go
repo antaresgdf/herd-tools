@@ -185,7 +185,7 @@ func (c *cli) printListing(p *project.Project, asJSON bool) error {
 const repoUsage = `usage: ws repo <command> [flags] [args]
 
 Change which repositories the project lists in .ws.json. A monorepo project
-has one repository, its root: there only ls, set, first-commit and agents work.
+has one repository, its root: there only ls, set, origin, first-commit and agents work.
 
 commands:
   ls                  list the project's repositories and the clones it does not list
@@ -193,6 +193,8 @@ commands:
   clone URL [NAME]    clone URL into the project root and list it
   new NAME            start an empty repository NAME in the project root and list it
   first-commit NAME   give NAME, which has no commits, an empty first commit to branch tasks from
+  origin NAME URL     point origin of NAME at URL and record URL in .ws.json;
+                      git must reach URL first, and its branches are fetched
   agents              show or change the agents of new tasks and of commit messages
   set NAME            change the settings of a listed repository
   rm NAME             take a repository out of the project; its folder stays
@@ -208,7 +210,7 @@ func (c *cli) repoCommand(args []string) error {
 		return flag.ErrHelp
 	}
 	sub := map[string]func([]string) error{
-		"ls": c.repoLs, "add": c.repoAdd, "clone": c.repoClone, "new": c.repoNew, "first-commit": c.repoFirstCommit, "agents": c.repoAgents, "set": c.repoSet, "rm": c.repoRm,
+		"ls": c.repoLs, "add": c.repoAdd, "clone": c.repoClone, "new": c.repoNew, "first-commit": c.repoFirstCommit, "origin": c.repoOrigin, "agents": c.repoAgents, "set": c.repoSet, "rm": c.repoRm,
 	}
 	cmd, ok := sub[args[0]]
 	if !ok {
@@ -326,6 +328,25 @@ func (c *cli) repoFirstCommit(args []string) error {
 		return err
 	}
 	if err := compose.FirstCommit(c.ctx, p, fs.Arg(0)); err != nil {
+		return err
+	}
+	return c.printListing(p, *asJSON)
+}
+
+func (c *cli) repoOrigin(args []string) error {
+	fs := c.flags("repo origin", "[flags] NAME URL")
+	asJSON := fs.Bool("json", false, "print the project's repositories as JSON")
+	if err := c.parse(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() != 2 {
+		return c.usageError(fs, "name one repository and the URL of its origin")
+	}
+	p, err := c.project()
+	if err != nil {
+		return err
+	}
+	if p, err = compose.SetOrigin(c.ctx, p, fs.Arg(0), fs.Arg(1)); err != nil {
 		return err
 	}
 	return c.printListing(p, *asJSON)

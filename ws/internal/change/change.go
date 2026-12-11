@@ -178,7 +178,8 @@ func Commit(ctx context.Context, dir, message string) (string, error) {
 	if !slices.ContainsFunc(list, File.Staged) {
 		return "", errors.New("nothing is staged")
 	}
-	if _, err := git(ctx, dir, "commit", "--quiet", "-m", message); err != nil {
+	// From stdin: an argument has the system's size limit, a message has none.
+	if _, err := gitx.RunInput(ctx, dir, message, "commit", "--quiet", "--file=-"); err != nil {
 		return "", err
 	}
 	return gitx.Run(ctx, dir, "rev-parse", "HEAD")

@@ -45,7 +45,16 @@ func exitCode(err error, code int) bool {
 // Run runs git in dir and returns stdout without its trailing newlines.
 // Git never prompts for credentials: a missing one fails the call.
 func Run(ctx context.Context, dir string, args ...string) (string, error) {
+	return RunInput(ctx, dir, "", args...)
+}
+
+// RunInput is Run with input on git's stdin: for data of any size, which an
+// argument could not carry.
+func RunInput(ctx context.Context, dir, input string, args ...string) (string, error) {
 	cmd := command(ctx, dir, args)
+	if input != "" {
+		cmd.Stdin = strings.NewReader(input)
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -206,11 +215,11 @@ func DefaultBase(ctx context.Context, dir string) (string, error) {
 	if err == nil || !exitCode(err, 1) {
 		return out, err
 	}
-	remote, err := Run(ctx, dir, "for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/origin/")
+	remote, err := OriginHasBranches(ctx, dir)
 	if err != nil {
 		return "", err
 	}
-	if remote != "" {
+	if remote {
 		return "", fmt.Errorf("origin/HEAD is not set in %s: run git -C %s remote set-head origin --auto", dir, dir)
 	}
 	branch, ok, err := CurrentBranch(ctx, dir)
@@ -390,6 +399,50 @@ func OriginURL(ctx context.Context, dir string) (string, error) {
 		return "", nil
 	}
 	return out, err
+}
+
+// OriginHasBranches reports whether dir's repository has a remote-tracking
+// branch of origin: false before origin is fetched or while it is empty.
+func OriginHasBranches(ctx context.Context, dir string) (bool, error) {
+	out, err := Run(ctx, dir, "for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/origin/")
+	return out != "", err
+}
+
+// RemoteHasBranches asks the repository at url whether it has branches. It
+// fails when git cannot reach url, so it also checks a URL before it is used.
+func RemoteHasBranches(ctx context.Context, dir, url string) (bool, error) {
+	out, err := Run(ctx, dir, "ls-remote", "--heads", "--end-of-options", url)
+	return out != "", err
+}
+
+// SetOrigin points origin of dir's repository at url, adding origin when it
+// has none. The remote-tracking branches of the old origin are deleted: they
+// describe another repository, or come back with the next fetch.
+func SetOrigin(ctx context.Context, dir, url string) error {
+	old, err := OriginURL(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if old == "" {
+		_, err = Run(ctx, dir, "remote", "add", "--end-of-options", "origin", url)
+		return err
+	}
+	if _, err = Run(ctx, dir, "remote", "set-url", "--end-of-options", "origin", url); err != nil {
+		return err
+	}
+	refs, err := Run(ctx, dir, "for-each-ref", "--format=delete %(refname)", "refs/remotes/origin/")
+	if err != nil || refs == "" {
+		return err
+	}
+	_, err = RunInput(ctx, dir, refs+"\n", "update-ref", "--no-deref", "--stdin")
+	return err
+}
+
+// RemoveOrigin removes origin of dir's repository and its remote-tracking
+// branches.
+func RemoveOrigin(ctx context.Context, dir string) error {
+	_, err := Run(ctx, dir, "remote", "remove", "origin")
+	return err
 }
 
 // Unpushed counts commits of local branches that no remote-tracking branch holds.

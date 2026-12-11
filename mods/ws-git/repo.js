@@ -1,5 +1,5 @@
 // The tabs of one repository's screen: Changes (stage and commit),
-// Branches (switch) and Tags (make, push, delete). Every change runs a ws
+// Branches (switch, origin) and Tags (make, push, delete). Every change runs a ws
 // command through nav.act, which shows that it runs and reloads what it
 // changed. Anything that loses work asks first, naming what it loses.
 import { div } from "gpui-kit";
@@ -9,10 +9,9 @@ import { button, iconButton, checkbox, field, textarea, spinner, note, age, full
 // catalog.js comes from herdr-agents on install: the default agent writes messages when the project chooses none.
 import { DEFAULT } from "./catalog.js";
 
-const NET_TIMEOUT = 300_000; // push and delete on origin
+const NET_TIMEOUT = 300_000; // push and delete on origin, set origin (ls-remote and fetch)
 const MAX_ROWS = 300; // longer lists are cut; the CLI shows them whole
 const MAX_NAMED = 8; // files named in a confirmation
-const SUBJECT_MAX = 72; // the summary line git tools show whole
 const GENERATE_TIMEOUT = 150_000; // ws message gives the agent two minutes
 
 // The same rules as ws's change.File.
@@ -156,8 +155,8 @@ function commitBox(nav, s, t, { staged, why, commit }) {
   return v_flex().flex_none().p(BOX).gap(6).border_t(1).border_color(t.border)
     .child(textarea(t, "ws-commit-message-field", nav.inputs.commit, "Commit message"))
     .child(h_flex().gap(8).items_center().text_size(11)
-      .child(div().id("ws-commit-subject").text_color(subject > SUBJECT_MAX ? t.blocked : t.dim)
-        .tooltip(`Keep the summary line within ${SUBJECT_MAX} characters`).child(`Summary ${subject}/${SUBJECT_MAX}`))
+      .child(div().id("ws-commit-subject").text_color(t.dim)
+        .tooltip("Characters in the summary line: git has no limit").child(`Summary ${subject}`))
       .when(!blank, (el) => el.child(div().text_color(t.blocked).child("Leave line 2 blank")))
       .when(Boolean(g.by) && !g.busy, (el) => el.child(div().min_w(0).truncate().text_color(t.dim).child(`by ${g.by}`)))
       .child(div().flex_1()))
@@ -181,10 +180,45 @@ function commitBox(nav, s, t, { staged, why, commit }) {
         { kind: "primary", disabled: Boolean(why) || Boolean(p.busy), tooltip: why || "⌘↵" })));
 }
 
+// originBox shows where fetch and push go, and changes it with ws repo
+// origin: git checks the URL first, .ws.json records it, and every task of
+// the project uses it at once.
+function originBox(nav, s, t) {
+  const p = s.parts.branches;
+  const origin = p.data.origin;
+  const input = nav.inputs.origin;
+  const url = input.value().trim();
+  if (!p.originEdit) {
+    return v_flex().id("ws-origin").flex_none().px(LIST).pb(6)
+      .child(section(t, "Origin", [button(t, "ws-origin-edit", origin ? "Change…" : "Add origin…", () => {
+        input.set_value(origin);
+        input.focus();
+        p.originEdit = true;
+      }, { disabled: Boolean(p.busy), tooltip: origin ? "Point origin at another URL" : "Give this repository an origin to fetch from and push to" })]))
+      .child(div().id("ws-origin-url").px(ROW).min_w(0).truncate().text_size(12).text_color(origin ? t.foreground : t.dim)
+        .tooltip(origin || "ws fetch, pull and push skip a repository without origin")
+        .child(origin || "None: ws fetch, pull and push skip this repository"));
+  }
+  const unchanged = url === origin;
+  return v_flex().id("ws-origin").flex_none().mx(BOX).mb(6).p(BOX).gap(6).rounded(8).border_1().border_color(t.border)
+    .child(div().text_size(12).font_semibold().child(origin ? "Change origin" : "Add origin"))
+    .child(field(t, "ws-origin-url-input", input, "URL of origin, such as git@host:group/repo.git"))
+    .child(note(t, "Git checks the URL first. The project records it in .ws.json for new clones, and every task uses it at once.", t.dim))
+    .child(h_flex().gap(8).justify_end()
+      .child(button(t, "ws-origin-cancel", "Cancel", () => { p.originEdit = false; }))
+      .child(button(t, "ws-origin-save", "Save", (_e, cx) => {
+        nav.act(p, `Checking ${url}…`, ["repo", "origin", "--", s.repo, url], cx, {
+          timeout: NET_TIMEOUT,
+          also: [s.parts.changes, s.parts.history],
+          done: () => { p.originEdit = false; },
+        });
+      }, { kind: "primary", disabled: !url || unchanged || Boolean(p.busy), tooltip: !url ? "Give a URL" : unchanged ? "This is origin already" : undefined })));
+}
+
 export function renderBranches(nav, s, t) {
   const p = s.parts.branches;
-  const list = p.data;
-  if (!list) return div().flex_1();
+  if (!p.data) return div().flex_1();
+  const list = p.data.branches;
   const locals = new Set(list.filter((b) => !b.remote).map((b) => b.name));
   const row = (b) => {
     const localName = b.remote ? b.name.slice(b.name.indexOf("/") + 1) : b.name;
@@ -209,13 +243,15 @@ export function renderBranches(nav, s, t) {
       }, { disabled: Boolean(reason), tooltip: reason || `Check out ${b.remote ? `a local ${localName} that tracks ${b.name}` : b.name}` })));
   };
   const local = list.filter((b) => !b.remote), remote = list.filter((b) => b.remote);
-  return v_flex().id("ws-branches").flex_1().min_h(0).px(LIST).overflow_y_scroll()
+  return v_flex().flex_1().min_h(0)
+    .child(originBox(nav, s, t))
+    .child(v_flex().id("ws-branches").flex_1().min_h(0).px(LIST).overflow_y_scroll()
     .when(nav.inTask, (el) => el.child(div().px(ROW).pb(6).child(note(t, "This task keeps its branch in every repository. Switch branches in the project's main checkouts.", t.dim))))
     .child(div().px(ROW).pb(6).child(note(t, "Switching refuses a checkout with changes to tracked files: commit or discard them first.", t.dim)))
     .child(section(t, `Local (${local.length})`))
     .children(local.slice(0, MAX_ROWS).map(row))
     .child(section(t, `Remote (${remote.length})`))
-    .children(remote.slice(0, MAX_ROWS).map(row));
+    .children(remote.slice(0, MAX_ROWS).map(row)));
 }
 
 // tagForm asks for a tag name and message and tags rev. It acts on the

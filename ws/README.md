@@ -105,22 +105,26 @@ ws -C ~/Work/prj init -create multi -clone URL -clone URL -new tools -first-comm
   задач без общего коммита не слить. Лучше закоммитить свои файлы; `ws repo first-commit NAME` делает пустой
   первый коммит на текущей ветке (`git commit-tree` + `update-ref`): индекс и рабочие файлы не меняются.
 - Без origin или с пустым origin: база задач — текущая ветка основного клона. `fetch`, `pull` и `push`
-  пропускают репо без origin (`no origin`). С пустым origin первый `ws push` отправляет все коммиты и ставит upstream.
+  пропускают репо без origin (`no origin`). С пустым origin первый `ws push` отправляет все коммиты, ставит upstream
+  и спрашивает у origin ветку по умолчанию (`git remote set-head origin --auto`). Если origin её не знает (первой
+  отправили не основную ветку), push сообщает: у новых задач нет базы, пока не отправлена основная ветка.
+- Origin добавляет или меняет `ws repo origin NAME URL`.
 
 ## Состав проекта
 
 | Команда | Что делает |
 |---|---|
-| `ws repo ls` | Репозитории проекта (URL, setup, задачи с их worktree, `missing` — клона нет) и клоны вне проекта |
+| `ws repo ls` | Репозитории проекта (URL, в JSON и `origin` клона, setup, задачи с их worktree, `missing` — клона нет) и клоны вне проекта |
 | `ws repo add NAME` | Добавляет клон корня в проект, URL берёт из origin. `-setup '["npm","ci"]'`, `-copy '[".env"]'` |
 | `ws repo clone URL [NAME]` | Клонирует в корень и добавляет. Настройки проверяет до клонирования |
 | `ws repo new NAME` | Новое пустое репо в корне (`git init`) и добавляет. `-first-commit` — пустой первый коммит |
 | `ws repo first-commit NAME` | Пустой первый коммит репо без коммитов; индекс и файлы не меняются |
 | `ws repo agents` | Показывает агентов проекта; `-task JSON`, `-commit JSON` меняют профиль, `null` — убирает |
+| `ws repo origin NAME URL` | Ставит origin (`git remote add` или `set-url`) и пишет URL в `.ws.json`. Сначала `git ls-remote URL`: недоступный URL ничего не меняет. Ветки старого origin удаляются; если у нового есть ветки — `fetch` и `remote set-head origin --auto`. Задачи видят новый origin сразу: remote общий у всех worktree |
 | `ws repo set NAME` | Меняет `-setup` (`[]` — убрать) и `-copy` |
 | `ws repo rm NAME` | Убирает из проекта; папка остаётся. `-dry-run`, `-json` |
 
-В монорепо работают только `ls`, `set`, `first-commit` и `agents`: состав проекта — сам корень.
+В монорепо работают только `ls`, `set`, `origin`, `first-commit` и `agents`: состав проекта — сам корень.
 
 `ws repo rm` не выбирает за человека, что делать с задачами, у которых есть worktree репозитория:
 без `-tasks` отказывает с `needs_choice: true`.
@@ -141,7 +145,7 @@ ws -C ~/Work/prj init -create multi -clone URL -clone URL -new tools -first-comm
 
 `ws message` выбирает агента так: `-agent` (и `-model`, `-effort`), иначе `agents.commit`, иначе `agents.task`
 с effort `low`, иначе `-default-agent` (мод передаёт агента по умолчанию из Agents settings). Агент видит правила
-(тема до 72 символов в повелительном наклонении, пустая строка, тело «что и почему»), ветку, подсказку автора,
+(тема в повелительном наклонении, пустая строка, тело «что и почему»), ветку, подсказку автора,
 20 последних тем коммитов (формат повторяется: `feat:`, номер задачи, язык), `.gitmessage`, `commitlint` и
 `commit.template`, список staged-файлов и staged-diff до 60 КБ. Агент запускается в login-shell человека (как
 Herdr), без инструментов и без сохранения сессии: Claude Code — `claude -p --tools "" --no-session-persistence
@@ -166,6 +170,7 @@ Herdr), без инструментов и без сохранения сесс�
 | `stale-link` | ссылка задачи на корень, которой больше нет в `link` | удалить ссылку |
 | `stale-record` | git помнит worktree в папке задач, которой нет | `git worktree prune` |
 | `setup-changed` | в worktree последним отработал не тот `setup`, что сейчас в `.ws.json` (или никакой: `ws up --no-setup`, сбой) | запустить текущий `setup`; если его убрали из конфига — только забыть старый |
+| `origin-differs` | origin основного клона не совпадает с `url` в `.ws.json` (`.git` и `/` в конце не важны) | origin есть — записать его URL в `.ws.json` (fetch и push идут в него); origin нет — `ws repo origin` с URL из `.ws.json` |
 | `task-problem`, `invalid-task` | остальное, что мешает `ws up` | вручную |
 
 `.ws-task.json` (версия 2) хранит для каждого worktree `setup`, который последним отработал без ошибки:
@@ -193,7 +198,7 @@ Herdr), без инструментов и без сохранения сесс�
 | `ws stage` / `ws unstage -r REPO PATH...` | Stage и unstage файлов; `-all` — всех. Пути буквальные: `*.go` — это файл, не шаблон |
 | `ws discard -r REPO PATH...` | Откатывает unstaged-изменения к индексу; untracked-файлы удаляются. Staged остаётся |
 | `ws commit -r REPO -m MSG` | Коммит staged-изменений |
-| `ws branches -r REPO` | Локальные и удалённые ветки: upstream, ↑/↓, где checkout. `--json` |
+| `ws branches -r REPO` | Origin и ветки, локальные и удалённые: upstream, ↑/↓, где checkout. `--json`: `{repo, origin, branches}` |
 | `ws switch -r REPO BRANCH` | Переключает основной клон проекта; `origin/x` создаёт локальную `x` с upstream. Отказывает при изменениях в tracked-файлах и в задаче: задача — одна ветка во всех репо |
 | `ws tags -r REPO` | Теги, новые первыми. `--json` |
 | `ws trash PATH...` | Переносит пути в Корзину системы (macOS `/usr/bin/trash`, Linux `gio trash`) |
