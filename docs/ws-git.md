@@ -1,110 +1,126 @@
-# Мод ws-git
+# The ws-git mod
 
-Мод Herdr поверх CLI [`ws`](../ws/README.md). Всю работу делает `ws`; мод её показывает.
-Проект `ws` — монорепо (папка проекта и есть единственный репозиторий) или мультирепо
-(клон каждого репозитория в своей подпапке). Задача — ветка с именем задачи и worktree
-в `<проект>.tasks/<задача>/`: в монорепо это сам worktree, в мультирепо — папка с worktree всех репо.
+**English** | [Русский](ws-git.ru.md)
 
-Мод назывался `multirepo`: если в `~/.config/herdr-app/mods/` осталась папка `multirepo`, удалите её.
+A Herdr mod on top of the [`ws`](../ws/README.md) CLI. `ws` does all the work; the mod shows it.
+A `ws` project is a monorepo (the project folder is its only repository) or a multi-repo
+(a clone of each repository in its own subfolder). A task is a branch with the task's name and a worktree
+in `<project>.tasks/<task>/`: in a monorepo it is the worktree itself, in a multi-repo a folder with the
+worktrees of all repositories.
 
-- **Кнопка Repos** в полосе вкладок, рядом с Files и Changes. Открывает и закрывает панель Repos.
-  Herdr запоминает открытую панель для каждого space, как для Files и Changes.
-- **Панель Repos** в стеке панелей справа. Показывает `ws status` проекта или задачи терминала
-  в фокусе. Метки: `no commits` — в репо ещё нет коммитов; это состояние, не ошибка (задачи ждут первого:
-  коммит в экране репо или «Empty first commit» в Repositories…), `local` — нет origin (fetch, pull и push его пропускают; добавить — на вкладке Branches),
-  `no base` — нет базы (например, не задан `origin/HEAD`). Обновляется раз в 10 секунд, пока видна. Кнопки History, Fetch, Pull, Push; в заголовке
-  Refresh, Open task… и, в задаче, Remove task…. Клик по репо открывает его экран,
-  кнопка терминала в строке — терминал в его папке.
-- **Экран репо** (`repo.js`), вкладки:
-  - Changes: Staged / Changes / Conflicts, stage и unstage файла или всех, discard с подтверждением
-    (перечисляет файлы; untracked удаляются), коммит staged-изменений. Клик по файлу — diff во вкладке (см. ниже).
-    Сообщение многострочное (растёт от 3 до 10 строк), ⌘↵ — коммит. Под полем длина темы (git её не ограничивает)
-    и предупреждение, если вторая строка не пустая. **✦ Generate** — `ws message`: агент проекта для коммитов
-    пишет сообщение по staged-diff в стиле истории репо; набранный текст — его подсказка. Результат заменяет
-    поле, Undo возвращает прежний текст, Cancel отменяет ожидание. Сам коммит делает только кнопка Commit.
-  - History: история с графом веток; Task / All / Incoming, флажок All branches.
-  - Branches: блок **Origin** — его URL или «None»; Change… / Add origin… (`ws repo origin`): git сначала
-    проверяет URL (`ls-remote`), `.ws.json` записывает его для новых клонов, все задачи сразу работают с ним.
-    Ниже локальные и удалённые ветки, Switch в основных клонах. В задаче переключения нет:
-    задача — одна ветка во всех репо.
-  - Tags: новый аннотированный тег на HEAD или на коммите (Tag this commit… в коммите), Push,
-    удаление с подтверждением и флажком «и на origin».
-- **История коммитов** (`history.js`) прямо в панели, без терминала. Данные дают `ws log`,
-  `ws show` и `ws diff`.
-  - Список: одно репо (вкладка History экрана репо) или все репо одной лентой по времени коммита (кнопка History).
-    Вкладки Task (коммиты сверх базы, только в задаче), All, Incoming (что есть в upstream или базе,
-    но нет в HEAD). `↑` — коммит, который отправит `ws push`. По 100 коммитов, дальше Load more.
-  - Коммит: автор, дата, сообщение, файлы с `+/−`. Merge сравнивается с первым родителем.
-  - Клик по файлу коммита — его diff во вкладке.
-- **Вкладка diff** (`difftab.js`): diff файла открывается во вкладке Herdr текущего space, а не в узкой панели.
-  Diff с номерами строк, не больше 1500 строк и 4000 байт в строке. Заголовок pane — `репо/путь`, имя вкладки —
-  файл и сторона: `(staged)`, `(unstaged)` или короткий хэш коммита. В space одна вкладка diff, как превью в VS Code:
-  следующий diff заменяет её содержимое, уже открытый diff только выбирается. Diff перечитывается кнопкой ↻,
-  после stage, unstage, discard и коммита в панели и когда вкладку снова показывают. Пока фокус во вкладке без
-  терминала (diff, файл редактора) того же space, панель Repos показывает прежний проект и не сбрасывает экран.
-- **Палитра**: «ws: New task…», «ws: Open task…», «ws: Repos panel», «ws: Commit history», «ws: New space…», «ws: Repositories…».
-- **Диалог New task** (`task.js`): «+» в строке вкладок, меню пространства проекта, «ws: New task…».
-  Имя задачи, Branch from (`ws up --base`, пусто — ветка origin по умолчанию) и что запустить в space задачи:
-  Terminal или агент. Агенты — установленные и не выключенные в Agents settings (`catalog.js` из
-  `herdr-agents`). Выбран агент проекта (`agents.task`) с его моделью и effort, без него — агент по умолчанию,
-  без него — Terminal. Модель и effort можно поменять для этой задачи; команду запуска собирает `ws agent argv`. Имя существующей задачи не принимается:
-  её открывает Open task. После `ws up` открывается space задачи, агент — в его первой вкладке, как в Orca
-  и Conductor. Сбой `setup` оставляет worktree: space открывается, ошибка видна в диалоге.
-- **Диалог New space** (`space.js`): «+» в Spaces и «ws: New space…». Поле папки заполнено папкой текущего
-  пространства (Enter её принимает), Browse… открывает системный выбор папки (только на этом компьютере).
-  `ws init -dry-run` смотрит папку, дальше шаг зависит от того, что в ней:
-  - git-клон (верх основного checkout, не linked worktree и не submodule) — шаг «monorepo project»:
-    `setup` (предложен по lock-файлу) и игнорируемые git `.env`-файлы, которые worktree получат копией;
-  - папка с git-клонами без `.ws.json` — шаг «multi-repo project»: какие клоны войдут в проект, `setup`
-    и копии `.env` каждого, что задачи получат ссылкой (`link`) и копией (`copy`);
-  - папка без git или несуществующая — шаг «New project»: Monorepo (`git init` или клон по URL в саму папку)
-    или Multi-repo (клоны по URL и новые пустые репо). Флажок «empty first commit» включён: задачи
-    ветвятся от коммита. Выполняет `ws init -create`; при сбое всё сделанное убирается.
-  «Create project» выполняет `ws init` и открывает пространство. Проект, задача и клон, который не может стать
-  проектом (папка внутри клона, linked worktree), открываются сразу. Пункт меню пространства
-  «Make ws project…» открывает тот же шаг без нового пространства.
-- **Диалог Repositories** (`compose.js`): карандаш у проекта в Spaces, пункт меню «Repositories…» или
-  «ws: Repositories…». Репозитории проекта (`ws repo ls`): origin клона (у отсутствующего — URL из `.ws.json`),
-  правка origin и setup (карандаш; новый origin — `ws repo origin`, потом `ws repo set`), копии, задачи с их worktree,
-  удаление. Клоны в папке вне проекта — Add. Clone по URL. Create — новое пустое репо с первым коммитом
-  (`ws repo new -first-commit`). Репо без коммитов помечено «no commits yet» с кнопкой «Empty first commit»
-  (`ws repo first-commit`); в Problems оно не попадает. Находки `ws check` с кнопкой исправления (`ws fix`) и Fix all; находки
-  без исправления помечены «Solve it by hand». В монорепо только setup: состав не меняется.
-  Секция **Agents** — настройки проекта (`agents` в `.ws.json`, `ws repo agents`): агент, модель и effort для
-  New tasks и для Commit messages. Агенты — установленные и не выключенные в Agents settings; модель — поле с
-  подсказками (`fable`, `opus`, `sonnet`, `haiku` у Claude Code), effort — уровни агента или его дефолт.
-  Save agents появляется, когда есть изменения; Reset возвращает сохранённое.
-- **Удаление репозитория из проекта**: `ws repo rm -dry-run` показывает задачи с его worktree. Если они есть,
-  диалог спрашивает: оставить worktree до удаления задач или удалить их сейчас; без ответа удалить нельзя.
-  Флажок «Also move the folder to the Trash» выключен по умолчанию. Проблемы (изменения, незапушенные
-  коммиты, stash, оставленные worktree) блокируют кнопку и перечислены.
-- После изменения проекта диалоги пишут shared `ws.compose.at`: сайдбар перечитывает `ws where` и `ws check`.
-- **Диалог Open task**: задачи проекта (`ws ls`) и поле имени. Выполняет `ws up` и открывает
-  space задачи или переключается на уже открытый. `ws` идёт на машине пространства (`props.machine`).
-- **`dialogs.js`** — спецификации диалогов мода (New space, Repositories, New task, Open task) и `wsPlace`:
-  проект пространства по shared `ws.spaces`. Без импортов: копию получают `sheet-side-ws` и `new-menu-ws`.
-- **Удаление задачи**: `×` у задачи в диалоге или Remove task… в панели. Сначала `ws rm --dry-run`
-  показывает, какие worktree удалятся, какие space закроются и что будет потеряно (изменения,
-  untracked, незапушенные коммиты). Тогда кнопка Remove anyway (`--force`). Проблемы, которые
-  `--force` не снимает (чужая папка, locked worktree), удаление блокируют. Галка удаляет ветки,
-  уже смерженные в базу. После удаления закрываются space в папке задачи.
+The mod used to be called `multirepo`: if a `multirepo` folder is left in `~/.config/herdr-app/mods/`, delete it.
 
-## Установка
+- **Repos button** in the tab row, next to Files and Changes. Shows and hides the Repos panel.
+  Herdr remembers the open panel for each space, as it does for Files and Changes.
+- **Repos panel** in the panel stack on the right. Shows `ws status` of the project or task of the focused
+  terminal. Labels: `no commits` — the repository has no commits yet; this is a state, not an error (tasks wait
+  for the first one: commit on the repository screen or "Empty first commit" in Repositories…); `local` — no
+  origin (fetch, pull and push skip it; add one on the Branches tab); `no base` — no base (for example,
+  `origin/HEAD` is not set). Refreshes every 10 seconds while shown. Buttons History, Fetch, Pull, Push; in the
+  header Refresh, Open task… and, in a task, Remove task…. A click on a repository opens its screen; the terminal
+  button in the row opens a terminal in its folder.
+- **Repository screen** (`repo.js`), tabs:
+  - Changes: Staged / Changes / Conflicts, stage and unstage one file or all, discard with confirmation
+    (lists the files; untracked files are deleted), commit of the staged changes. A click on a file opens its
+    diff in a tab (see below). The message is multi-line (grows from 3 to 10 lines), ⌘↵ commits. Under the field:
+    the subject length (git does not limit it) and a warning when the second line is not empty.
+    **✦ Generate** runs `ws message`: the project's commit agent writes a message from the staged diff in the
+    style of the repository's history; the text you typed is its hint. The result replaces the field, Undo
+    brings back the previous text, Cancel stops waiting. Only the Commit button commits.
+  - History: history with a branch graph; Task / All / Incoming, an All branches checkbox.
+  - Branches: the **Origin** block — its URL or "None"; Change… / Add origin… (`ws repo origin`): git checks the
+    URL first (`ls-remote`), `.ws.json` records it for new clones, all tasks use it at once.
+    Below: local and remote branches, Switch in the main clones. A task has no switch: a task is one branch
+    in all repositories.
+  - Tags: a new annotated tag on HEAD or on a commit (Tag this commit… in a commit), Push,
+    delete with confirmation and an "also on origin" checkbox.
+- **Commit history** (`history.js`) right in the panel, without a terminal. The data comes from `ws log`,
+  `ws show` and `ws diff`.
+  - List: one repository (the History tab of the repository screen) or all repositories in one timeline by
+    commit time (the History button). Tabs Task (commits over the base, only in a task), All, Incoming (what
+    upstream or the base has and HEAD lacks). `↑` marks a commit that `ws push` will send. 100 commits at a
+    time, then Load more.
+  - Commit: author, date, message, files with `+/−`. A merge is compared with its first parent.
+  - A click on a commit's file opens its diff in a tab.
+- **Diff tab** (`difftab.js`): a file's diff opens in a Herdr tab of the current space, not in the narrow panel.
+  The diff has line numbers, at most 1500 lines and 4000 bytes per line. The pane title is `repo/path`, the tab
+  name is the file and the side: `(staged)`, `(unstaged)` or a short commit hash. A space has one diff tab, like
+  the preview in VS Code: the next diff replaces its content, a diff that is already open is only selected. The
+  diff reloads on ↻, after stage, unstage, discard and commit in the panel, and when the tab is shown again.
+  While a tab without a terminal (a diff, an editor file) of the same space has the focus, the Repos panel keeps
+  the previous project and does not reset its screen.
+- **Palette**: "ws: New task…", "ws: Open task…", "ws: Repos panel", "ws: Commit history", "ws: New space…",
+  "ws: Repositories…".
+- **New task dialog** (`task.js`): **+** in the tab row, the project space menu, "ws: New task…".
+  Task name, Branch from (`ws up --base`; empty — origin's default branch) and what to start in the task's
+  space: Terminal or an agent. Agents are those installed and not turned off in Agents settings (`catalog.js`
+  from `herdr-agents`). The project's agent (`agents.task`) is selected with its model and effort; without it,
+  the default agent; without that, Terminal. You can change the model and effort for this task; `ws agent argv`
+  builds the launch command. The name of an existing task is not accepted: Open task opens it. After `ws up`
+  the task's space opens, with the agent in its first tab, as in Orca and Conductor. A failed `setup` keeps the
+  worktree: the space opens and the dialog shows the error.
+- **New space dialog** (`space.js`): **+** in Spaces and "ws: New space…". The folder field holds the current
+  space's folder (Enter accepts it); Browse… opens the system folder picker (this computer only).
+  `ws init -dry-run` looks at the folder, and the next step depends on what is in it:
+  - a git clone (the top of a main checkout, not a linked worktree and not a submodule) — the "monorepo
+    project" step: `setup` (proposed from the lock file) and the git-ignored `.env` files the worktrees get
+    copies of;
+  - a folder with git clones and no `.ws.json` — the "multi-repo project" step: which clones join the project,
+    the `setup` and `.env` copies of each, what tasks get as links (`link`) and as copies (`copy`);
+  - a folder without git, or one that does not exist — the "New project" step: Monorepo (`git init` or a clone
+    by URL into the folder itself) or Multi-repo (clones by URL and new empty repositories). The "empty first
+    commit" checkbox is on: tasks branch from a commit. It runs `ws init -create`; on failure everything done
+    is removed.
+  "Create project" runs `ws init` and opens the space. A project, a task, and a clone that cannot become a
+  project (a folder inside a clone, a linked worktree) open at once. The space menu item "Make ws project…"
+  opens the same step without a new space.
+- **Repositories dialog** (`compose.js`): the pencil next to a project in Spaces, the "Repositories…" menu item
+  or "ws: Repositories…". The project's repositories (`ws repo ls`): the clone's origin (for a missing clone,
+  the URL from `.ws.json`), editing of origin and setup (pencil; a new origin runs `ws repo origin`, then
+  `ws repo set`), copies, tasks with their worktrees, removal. Clones in the folder outside the project — Add.
+  Clone by URL. Create — a new empty repository with a first commit (`ws repo new -first-commit`). A repository
+  without commits is marked "no commits yet" with an "Empty first commit" button (`ws repo first-commit`); it does
+  not go to Problems. `ws check` findings with a fix button (`ws fix`) and Fix all; findings without a fix are
+  marked "Solve it by hand". In a monorepo only setup: the set of repositories does not change.
+  The **Agents** section holds the project's settings (`agents` in `.ws.json`, `ws repo agents`): agent, model
+  and effort for New tasks and for Commit messages. Agents are those installed and not turned off in Agents
+  settings; the model is a field with suggestions (`fable`, `opus`, `sonnet`, `haiku` for Claude Code); effort is
+  the agent's levels or its default. Save agents appears when something changed; Reset brings back what is saved.
+- **Removing a repository from the project**: `ws repo rm -dry-run` shows the tasks with its worktree. If there
+  are any, the dialog asks: keep the worktrees until the tasks are removed, or remove them now; you cannot remove
+  without an answer. The "Also move the folder to the Trash" checkbox is off by default. Problems (changes,
+  unpushed commits, stash, kept worktrees) block the button and are listed.
+- After a project changes, the dialogs write shared `ws.compose.at`: the sidebar reads `ws where` and `ws check`
+  again.
+- **Open task dialog**: the project's tasks (`ws ls`) and a name field. Runs `ws up` and opens the task's space,
+  or switches to it when it is already open. `ws` runs on the space's machine (`props.machine`).
+- **`dialogs.js`** — the specs of the mod's dialogs (New space, Repositories, New task, Open task) and `wsPlace`:
+  the space's project from shared `ws.spaces`. No imports: `sheet-side-ws` and `new-menu-ws` get a copy.
+- **Removing a task**: `×` next to a task in the dialog or Remove task… in the panel. First `ws rm --dry-run`
+  shows which worktrees go away, which spaces close and what would be lost (changes, untracked files, unpushed
+  commits). Then the Remove anyway button (`--force`). Problems that `--force` does not lift (someone else's
+  folder, a locked worktree) block the removal. A checkbox deletes branches already merged into the base. After
+  the removal the spaces in the task's folder close.
 
-Ставится вместе со всем окружением: см. [README](../README.md#установка). `ui.js`, `catalog.js` и `dialogs.js` — копии из `shared/`.
+## Install
 
-Кнопке и панели нужны блоки в layout. Layout `herdr-ws` хранится в [`layouts/`](../layouts/herdr-ws.json). Это клон `main` с такими изменениями:
+Installed with the whole environment: see [README](../README.md#install). `ui.js`, `catalog.js` and `dialogs.js`
+are copies from `shared/`.
 
-- полоса вкладок `tabs` обёрнута в строку `tabs-row`, справа блок `ws-button` с `{"mod": "ws-git", "props": {"view": "button"}}`.
-  Ширину блока мод выставляет сам (`layout.resize`): по кнопке и 12 px до края, как у строки вкладок;
-- в стек `panel-body` добавлен блок `{"id": "ws-git", "content": {"mod": "ws-git", "props": {"view": "panel"}}}`;
-- встроенная панель Changes из стека убрана: stage и commit делает экран репо;
-- боковая панель — мод [`sheet-side-ws`](sidebar.md): пространства сгруппированы по проектам ws.
+The button and the panel need blocks in the layout. The `herdr-ws` layout is in [`layouts/`](../layouts/herdr-ws.json).
+It is a clone of `main` with these changes:
 
-Кнопки панелей в строке вкладок рисует `sheet-tabs` по shared `workspace.panels`. Мод держит этот
-список равным панелям стека `panel-body` плюс своей, поэтому кнопки убранной панели исчезают.
+- the `tabs` row is wrapped in a `tabs-row` row with a `ws-button` block on the right:
+  `{"mod": "ws-git", "props": {"view": "button"}}`. The mod sets the block's width itself (`layout.resize`):
+  the button plus 12 px to the edge, as in the tab row;
+- the `panel-body` stack gets the block `{"id": "ws-git", "content": {"mod": "ws-git", "props": {"view": "panel"}}}`;
+- the built-in Changes panel is removed from the stack: the repository screen stages and commits;
+- the sidebar is the [`sheet-side-ws`](sidebar.md) mod: spaces grouped by ws project.
 
-Отступы панели те же, что у Files и Changes: заголовок 32 px, текст в 14 px от края, подсветка
-строк в 6 px, поля и подтверждения в 10 px (константы `EDGE`, `LIST`, `ROW`, `BOX` в `ui.js`).
+`sheet-tabs` draws the panel buttons in the tab row from shared `workspace.panels`. The mod keeps this list
+equal to the panels of the `panel-body` stack plus its own, so the buttons of a removed panel disappear.
 
-Включить: `herdr-app do layout.switch --name herdr-ws`.
+The panel's spacing is the same as in Files and Changes: a 32 px header, text 14 px from the edge, row
+highlight at 6 px, fields and confirmations at 10 px (the `EDGE`, `LIST`, `ROW`, `BOX` constants in `ui.js`).
+
+Turn it on: `herdr-app do layout.switch --name herdr-ws`.

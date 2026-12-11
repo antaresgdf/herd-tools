@@ -1,82 +1,84 @@
-# lspd: демон языковых серверов
+# lspd: the language-server daemon
 
-Демон языковых серверов (LSP) для мода `code`. Один демон на пользователя держит серверы всех
-проектов. Мод говорит с ним по WebSocket JSON. Протокол — в [PROTOCOL.md](PROTOCOL.md).
+**English** | [Русский](README.ru.md)
 
-## Что делает
+The language-server (LSP) daemon for the `code` mod. One daemon per user holds the servers of all projects.
+The mod talks to it over WebSocket JSON. The protocol is in [PROTOCOL.md](PROTOCOL.md).
 
-- Запускает сервер на пару (сервер, корень проекта), делает `initialize` и `initialized`.
-- Ведёт открытые файлы: один на демон, счётчик ссылок по клиентам, версии считает сам, текст целиком.
-- Передаёт запросы серверу и приводит ответы к форме протокола: пути вместо URI, `Location`,
-  `Symbol` с `children`, правки rename, hover в markdown.
-- Новый запрос того же метода к тому же файлу отменяет прежний. Таймаут — 15 с.
-- Форматирование и code actions: `codeActions` даёт список, `applyCodeAction` — правки действия.
-  Команды действий демон выполняет сам и собирает `workspace/applyEdit` сервера в ответ.
-- Рассылает диагностики всем клиентам; новый клиент сразу получает текущие. Серверам, которые
-  отдают диагностики только по запросу (TypeScript 7), демон сам шлёт `textDocument/diagnostic`
-  после открытия и правки файла.
-- Падение сервера: перезапуск через 1, 2, 4… до 30 с, файлы открываются заново. Пять падений
-  за 3 минуты — `failed`. Сервер без файлов 15 минут — остановка.
-- Демон без клиентов 10 минут — выход.
+## What it does
 
-## Раскладка
+- Starts a server per pair (server, project root), sends `initialize` and `initialized`.
+- Tracks open files: one per daemon, reference-counted by client, versions counted by the daemon, full text.
+- Forwards requests to the server and turns the answers into the protocol's shapes: paths instead of URIs,
+  `Location`, `Symbol` with `children`, rename edits, hover in markdown.
+- A new request of the same method for the same file cancels the previous one. Timeout — 15 s.
+- Formatting and code actions: `codeActions` gives a list, `applyCodeAction` gives an action's edits.
+  The daemon runs the actions' commands itself and collects the server's `workspace/applyEdit` into the answer.
+- Sends diagnostics to all clients; a new client gets the current ones at once. For servers that give
+  diagnostics only on request (TypeScript 7), the daemon sends `textDocument/diagnostic` itself after a file
+  opens or changes.
+- Server crash: restart after 1, 2, 4… up to 30 s, the files open again. Five crashes in 3 minutes — `failed`.
+  A server without files for 15 minutes — stop.
+- A daemon without clients for 10 minutes exits.
+
+## Layout
 
 ```
 lspd/
-  src/cli.mjs        ensure | stop | status | serve (serve запускает ensure)
-  src/control.mjs    CLI: поиск, запуск, остановка демона
-  src/statefile.mjs  файл состояния (атомарная запись, 0600) и lock-файл ensure
-  src/daemon.mjs     HTTP + WebSocket на 127.0.0.1, клиенты, рассылка
-  src/session.mjs    сообщения одного клиента, отмена, таймауты
-  src/documents.mjs  открытые файлы, счётчики, версии
-  src/server.mjs     процесс сервера: старт, перезапуск, простой
-  src/pull.mjs       pull-диагностики
-  src/registry.mjs   таблица серверов, корень проекта, команды
-  src/normalize.mjs  ответы LSP → формы протокола
-  test/              тесты (node --test), fixtures/fake-server.mjs — поддельный сервер
+  src/cli.mjs        ensure | stop | status | serve (serve runs ensure)
+  src/control.mjs    CLI: find, start, stop the daemon
+  src/statefile.mjs  state file (atomic write, 0600) and the ensure lock file
+  src/daemon.mjs     HTTP + WebSocket on 127.0.0.1, clients, broadcast
+  src/session.mjs    one client's messages, cancellation, timeouts
+  src/documents.mjs  open files, counters, versions
+  src/server.mjs     server process: start, restart, idle
+  src/pull.mjs       pull diagnostics
+  src/registry.mjs   server table, project root, commands
+  src/normalize.mjs  LSP answers → protocol shapes
+  test/              tests (node --test), fixtures/fake-server.mjs — a fake server
 ```
 
-`packages/<имя>/` — npm-пакеты серверов (`package.json` и `package-lock.json`), `packages.json` —
-какие пакеты есть в релизе: для платформы ли он, какие файлы вынести наверх (нативный `tsc` TypeScript 7),
-Go-программы (`gopls`). Их собирает `tools/dist.mjs`.
+`packages/<name>/` holds the servers' npm packages (`package.json` and `package-lock.json`); `packages.json`
+says which packages the release has: whether one is per platform, which files to lift to the top (the native
+TypeScript 7 `tsc`), Go programs (`gopls`). `tools/dist.mjs` builds them.
 
-После установки релиза:
+After the release is installed:
 
 ```
-…/herdr-tools/current/lspd/       src/, node_modules/ (только ws и vscode-jsonrpc/protocol)
-…/herdr-tools/lsp/node-<версия>/  Node, на котором работают демон и npm-серверы
-…/herdr-tools/lsp/<пакет>-<версия>/  серверы, по одному на пакет, по требованию
+…/herdr-tools/current/lspd/            src/, node_modules/ (only ws and vscode-jsonrpc/protocol)
+…/herdr-tools/lsp/node-<version>/      Node that runs the daemon and the npm servers
+…/herdr-tools/lsp/<package>-<version>/ servers, one per package, on demand
 ```
 
-`herdr-tools lsp ensure` запускает `cli.mjs` на Node из пакета и передаёт `HERDR_TOOLS_LSP_DIR`.
-PATH пользователя не нужен: npm-серверы запускает тот же node, что и демон, нативные — по пути в пакете.
-Сервер, чей пакет не установлен, получает состояние `missing` с полем `package`; мод предлагает его
-поставить (`herdr-tools lsp install <пакет>`) и шлёт `rescan`.
+`herdr-tools lsp ensure` runs `cli.mjs` on Node from the package and passes `HERDR_TOOLS_LSP_DIR`.
+The user's PATH is not needed: the same node as the daemon runs the npm servers, native ones run by their path
+in the package. A server whose package is not installed gets the `missing` state with a `package` field; the
+mod offers to install it (`herdr-tools lsp install <package>`) and sends `rescan`.
 
-## Команды
+## Commands
 
-- `herdr-tools lsp ensure` — печатает `{"port", "token"}`; запускает демон, если он не запущен.
-  Два одновременных вызова запускают один демон (lock-файл). Без Node — код 3.
-- `herdr-tools lsp status` — состояние демона и серверов JSON.
-- `herdr-tools lsp stop` — останавливает демон и его серверы. Установка релиза делает это сама.
+- `herdr-tools lsp ensure` — prints `{"port", "token"}`; starts the daemon if it is not running.
+  Two simultaneous calls start one daemon (lock file). Without Node — code 3.
+- `herdr-tools lsp status` — the state of the daemon and servers as JSON.
+- `herdr-tools lsp stop` — stops the daemon and its servers. Installing a release does this itself.
 
-CLI говорит с демоном по HTTP на том же порту, с тем же токеном: `GET /health`, `GET /status`,
+The CLI talks to the daemon over HTTP on the same port with the same token: `GET /health`, `GET /status`,
 `POST /shutdown`.
 
-Make: `make lint`, `make test` (`npm ci` при необходимости; тест с настоящим TS 7 берёт его из devDependencies).
+Make: `make lint`, `make test` (`npm ci` when needed; the test with the real TS 7 takes it from devDependencies).
 
-## Новый сервер
+## A new server
 
-1. npm-сервер — папка `packages/<имя>/` с `package.json` (точная версия) и `package-lock.json`
-   (`npm install --package-lock-only`); не из npm — запись в `packages.json` (`go`, `files`, `platform`).
-2. Строка в `SERVERS` в `src/registry.mjs`: `name`, `languages` (languageId), `command`
-   (`{package, npm: '<bin>'}` или `{package, file: '<путь в пакете>'}`), `args`, `root`
-   (`{kind: 'nearest', markers: [...]}` или `{kind: 'go'}`).
-3. Таблицу в `PROTOCOL.md` и тест в `test/registry.test.mjs`.
+1. An npm server — a `packages/<name>/` folder with `package.json` (exact version) and `package-lock.json`
+   (`npm install --package-lock-only`); not from npm — an entry in `packages.json` (`go`, `files`, `platform`).
+2. A row in `SERVERS` in `src/registry.mjs`: `name`, `languages` (languageId), `command`
+   (`{package, npm: '<bin>'}` or `{package, file: '<path in the package>'}`), `args`, `root`
+   (`{kind: 'nearest', markers: [...]}` or `{kind: 'go'}`).
+3. The table in `PROTOCOL.md` and a test in `test/registry.test.mjs`.
 
-`HERDR_CODE_LSP_SERVERS` (JSON-массив строк таблицы) заменяет таблицу. Только для тестов.
+`HERDR_CODE_LSP_SERVERS` (a JSON array of table rows) replaces the table. For tests only.
 
-## Состояние и логи
+## State and logs
 
-- `$XDG_STATE_HOME/herdr-tools/lspd.json` (по умолчанию `~/.local/state/herdr-tools/`) — `{port, token, pid}`.
-- `lspd.log` там же: демон и stderr серверов. Больше 5 МБ — уходит в `lspd.log.1`.
+- `$XDG_STATE_HOME/herdr-tools/lspd.json` (by default `~/.local/state/herdr-tools/`) — `{port, token, pid}`.
+- `lspd.log` in the same folder: the daemon and the servers' stderr. Over 5 MB it moves to `lspd.log.1`.

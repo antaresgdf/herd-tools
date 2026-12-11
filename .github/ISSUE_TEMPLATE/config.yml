@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/antaresgdf/herdr-tools#documentation
+    about: Getting started, how-to guides, concepts and reference.
+  - name: Report a vulnerability
+    url: https://github.com/antaresgdf/herdr-tools/security/advisories/new
+    about: Report security problems privately, not in a public issue.

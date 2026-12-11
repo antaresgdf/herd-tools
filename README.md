@@ -1,158 +1,231 @@
 # herdr-tools
 
-Окружение для [Herdr](https://herdr.dev): мультирепо-проекты `ws`, редактор кода, сайдбар с группировкой
-по проектам, настройки агентов и лимиты планов. Репозиторий — запись галереи Herdr: он устроен как домашняя
-папка Herdr (`layouts/`, `mods/`, `keys.json`, `RECIPE.md`, `preview.png`).
+**English** | [Русский](README.ru.md)
+
+[![Release](https://img.shields.io/github/v/release/antaresgdf/herdr-tools)](https://github.com/antaresgdf/herdr-tools/releases)
+[![Herdr](https://img.shields.io/badge/Herdr-0.1.21-blue)](https://herdr.dev)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+An environment for [Herdr](https://herdr.dev) that turns it into a place to work on code with agents:
+tasks that span several repositories, a code editor, a git panel, a sidebar grouped by project, agent
+settings and plan limits. The repository is a Herdr gallery entry: it is laid out like Herdr's home folder
+(`layouts/`, `mods/`, `keys.json`, `RECIPE.md`, `preview.png`).
 
 ![herdr-tools](preview.png)
 
-## Установка
+- [Features](#features)
+- [A typical task](#a-typical-task)
+- [Install](#install)
+- [What the mods do outside the window](#what-the-mods-do-outside-the-window)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [License](#license)
 
-Нужен только [Herdr](https://herdr.dev) 0.1.21. На Linux ещё `git` и `curl` или `wget`
-(`sudo apt install git curl` или `sudo dnf install git curl`).
-На macOS ни Xcode, ни Command Line Tools не нужны: `git` приходит с herdr-tools, если в системе его нет.
-Если до установки macOS предложит поставить Command Line Tools (так отвечает `/usr/bin/git` без них), можно отказаться.
+## Features
 
-Скопируйте строку и отдайте её агенту в Herdr (Claude Code, Codex):
+Herdr gives you spaces, tabs, terminals and agents. herdr-tools adds what you need around them to take a
+task from a branch to a pushed commit without leaving the window.
+
+### Tasks across repositories: `ws`
+
+A `ws` task is a branch with the task's name and its own worktree in every repository of a project, plus
+its own space with an agent in it. A project is a monorepo or a folder of clones (multi-repo).
+
+- **One step instead of many.** The **New task** dialog (or `ws up TASK`) creates the branch and worktree in
+  each repository, links shared files (`AGENTS.md`, `.claude`), copies ignored files (`.env`), runs `setup`
+  (`npm ci`, `pnpm install`…), opens the task's space and starts the project's agent with its model and effort.
+- **Parallel agents do not collide.** Each task has its own folder and branch, so two agents never edit the
+  same checkout.
+- **Safe to clean up.** **Remove task** first shows what would be lost: changes, untracked files, unpushed
+  commits. It deletes only what holds no work.
+- **The project heals itself.** `ws check` compares `.ws.json`, the tasks' records and the disk, and finds
+  moved projects, missing clones, stale links, a changed `setup`. `ws fix` repairs each finding that loses no work.
+
+Details: [ws CLI](ws/README.md), [ws-git mod](docs/ws-git.md).
+
+### Sidebar grouped by project
+
+The sidebar (`sheet-side-ws`) groups spaces by `ws` project, with each task under its project and the same
+color for the whole project. A folded project shows how many spaces it hides and their most urgent agent
+status. `⚠ N` next to a project counts the `ws check` findings. You see at a glance which agent works on
+which task. Details: [docs/sidebar.md](docs/sidebar.md).
+
+### Git without a terminal: the Repos panel
+
+The **Repos** panel shows `ws status` of the focused space: every repository with its branch, ahead and
+behind, changes. Fetch, Pull and Push act on all repositories at once.
+
+- Stage, unstage, discard and commit per repository; a conflict list.
+- **✦ Generate** asks the project's commit agent for a message in the style of the repository's history.
+- History with a branch graph, for one repository or all of them in one timeline.
+- Branches, origin, tags; a file's diff opens in a tab of the space, one diff tab per space.
+- The **Repositories** dialog adds, clones, creates and removes repositories and fixes `ws check` findings.
+
+You review what an agent did and commit it in the same window where the agent runs. Details:
+[docs/ws-git.md](docs/ws-git.md).
+
+### Code editor in Herdr tabs
+
+The `code` mod opens each file as a Herdr tab beside the terminals and agents of the space.
+
+- Files tree with git status colors, project search (ripgrep), Quick Open (⌘P) for files, lines and symbols.
+- Language servers: go to definition, references, rename, problems. They install on demand, with a click.
+- Markdown preview and images.
+- ⌘-click on `path:line:col` in a terminal opens the file at that line.
+- When an agent changes a file you have open, a clean buffer reloads; edited text gets a diff to choose from.
+- Unsaved text survives a closed tab or a restart (hot exit).
+
+You read and fix an agent's code without switching to another editor. Details: [docs/code.md](docs/code.md).
+
+### Agents, limits and activity
+
+The `herdr-agents` mod configures agents and shows what they cost.
+
+- **Agents settings:** which agents the **+** menu offers, the default agent, Herdr's skills
+  (`herdr-app`, `herdr-core`) installed into each agent's skills folder.
+- **Project agents** (`.ws.json`): an agent, model and effort for new tasks and another for commit messages.
+- **Limits:** the session and weekly plan limits of Claude Code and Codex under the agent list, with the
+  time each window resets.
+- **Agent activity:** agents now, time per status today, tokens and estimated cost for 7, 30 and 90 days
+  by day, model and project.
+
+You see how much of the plan is left before you start one more agent. Details: [docs/agents.md](docs/agents.md).
+
+### Installs itself, checked
+
+The mods install the CLIs they need from a pinned GitHub release on first start and verify it by SHA-256.
+macOS needs no Xcode or Command Line Tools: the release carries git. A space on another machine
+(`hc machine ls`) gets the same release there.
+
+## A typical task
+
+Step by step, with every button: [Getting started](docs/getting-started.md).
+
+1. **+** in Spaces → pick a folder → **Create project**. `ws` proposes `setup` and the `.env` files to copy.
+2. **New task** → name `PRJ-42`, pick an agent. The task's space opens with the agent running in it.
+3. While the agent works, its status shows in the sidebar; the limits stay in sight.
+4. **Repos** → open a repository → review diffs in a tab, stage, **✦ Generate**, **Commit**, **Push**.
+5. **Remove task** after the merge: worktrees and spaces go away, and, when you tick the box, merged branches too.
+
+## Install
+
+You need only [Herdr](https://herdr.dev) 0.1.21. On Linux you also need `git` and `curl` or `wget`
+(`sudo apt install git curl` or `sudo dnf install git curl`).
+On macOS you need neither Xcode nor Command Line Tools: `git` comes with herdr-tools when the system has none.
+If macOS offers to install Command Line Tools before the install (this is how `/usr/bin/git` answers without
+them), you can decline.
+
+Copy this line and give it to an agent in Herdr (Claude Code, Codex):
 
 ```
 Read ~/.config/herdr-app/AGENTS.md, then add this layout: herdr.dev/layouts/antaresgdf/herdr-tools
 ```
 
-Пока записи нет в галерее, вместо адреса herdr.dev подойдёт `github.com/antaresgdf/herdr-tools`.
+Until the entry is in the gallery, use `github.com/antaresgdf/herdr-tools` in place of the herdr.dev address.
 
-Агент действует по правилам галереи Herdr. Он читает файлы и предупреждает, что моды ходят в сеть и запускают
-программы. Потом копирует в `~/.config/herdr-app/` layout `herdr-ws` и шесть модов из `mods/`, проверяет их
-(`herdr-app check`) и включает layout. Ваш прежний layout остаётся: `ctrl-shift-l` переключает обратно.
+The agent follows the Herdr gallery rules. It reads the files and warns that the mods use the network and run
+programs. Then it copies the `herdr-ws` layout and the six mods from `mods/` into `~/.config/herdr-app/`, checks
+them (`herdr-app check`) and switches to the layout. Your previous layout stays: `ctrl-shift-l` switches back.
 
-Клавиши редактора лежат в `keys.json` в корне. Если агент не объединил их с вашими, попросите:
-«merge keys.json from that repository into mine». Занятые вами клавиши он без вашего ответа не заменяет.
+The editor's keys are in `keys.json` at the root. If the agent did not merge them into yours, ask it:
+"merge keys.json from that repository into mine". It does not replace a key you already use without asking you.
 
-Дальше моды ставят программы сами. При первом запуске они находят, что CLI нет, и скачивают релиз из
-[GitHub Releases](https://github.com/antaresgdf/herdr-tools/releases) — тот, что записан в `release.js` модов. Скачанный
-`SHA256SUMS` должен иметь SHA-256 из `release.js`, а архив — хэш из `SHA256SUMS`. Поэтому ставятся ровно те
-программы, которые названы в прочитанных агентом файлах. О ходе установки говорят уведомления Herdr.
+From here the mods install the programs themselves. On first start they find a CLI missing and download the
+release from [GitHub Releases](https://github.com/antaresgdf/herdr-tools/releases) that the mods' `release.js`
+names. The downloaded `SHA256SUMS` must have the SHA-256 written in `release.js`, and the archive the hash in
+`SHA256SUMS`. So the install gets exactly the programs that the files the agent read name. Herdr's
+notifications report the progress.
 
-Если установка добавила `~/.local/bin` в `PATH`, уведомление предложит перезапустить Herdr (кнопка в уведомлении):
-Herdr читает `PATH` login shell при запуске, и без перезапуска его агенты и терминалы не видят `ws` и `git`.
+If the install added `~/.local/bin` to `PATH`, a notification offers to restart Herdr (a button in the
+notification): Herdr reads the login shell's `PATH` when it starts, and until it restarts its agents and
+terminals do not see `ws` and `git`.
 
-### Что ставится
+### What gets installed
 
-| Куда | Что |
+| Where | What |
 |---|---|
-| `${XDG_DATA_HOME:-~/.local/share}/herdr-tools/versions/<версия>/` | релиз: `bin/` (`ws`, `herdr-agents`, `herdr-tools`, `rg`), `lspd/`; на macOS ещё `git/` и `bin/git` |
-| `…/herdr-tools/current` | ссылка на релиз в работе; моды запускают CLI отсюда |
-| `…/herdr-tools/lsp/` | Node и языковые серверы, по требованию (см. ниже) |
-| `~/.local/bin/ws`, `~/.local/bin/herdr-tools` | ссылки на CLI для терминала |
-| `~/.local/bin/git` | только на Mac без своего `git` (нет Command Line Tools): ссылка на `git` релиза |
-| профиль login shell: `~/.zprofile` (zsh); первый из `~/.bash_profile`, `~/.bash_login`, `~/.profile` (bash); `~/.profile` (остальные) | только если в `PATH` login shell нет `~/.local/bin` (или он после `/usr/bin`, когда ставится `git`): три строки с меткой `# herdr-tools`. fish не правится: установка пишет, что выполнить (`fish_add_path`) |
+| `${XDG_DATA_HOME:-~/.local/share}/herdr-tools/versions/<version>/` | the release: `bin/` (`ws`, `herdr-agents`, `herdr-tools`, `rg`), `lspd/`; on macOS also `git/` and `bin/git` |
+| `…/herdr-tools/current` | link to the release in use; the mods run the CLIs from here |
+| `…/herdr-tools/lsp/` | Node and language servers, on demand (see below) |
+| `~/.local/bin/ws`, `~/.local/bin/herdr-tools` | links to the CLIs for the terminal |
+| `~/.local/bin/git` | only on a Mac without its own `git` (no Command Line Tools): link to the release's `git` |
+| login shell profile: `~/.zprofile` (zsh); the first of `~/.bash_profile`, `~/.bash_login`, `~/.profile` (bash); `~/.profile` (others) | only when the login shell's `PATH` lacks `~/.local/bin` (or has it after `/usr/bin` when `git` is installed): three lines marked `# herdr-tools`. fish is not edited: the install prints what to run (`fish_add_path`) |
 
-`git` для macOS — переносимая сборка [dugite-native](https://github.com/desktop/dugite-native) из GitHub Desktop
-(git 2.56.1 и git-lfs) без Git Credential Manager. Своих паролей для HTTPS он не хранит: используйте SSH-адреса
-или `gh auth setup-git`. Если позже появится системный `git`, следующая установка уберёт ссылку.
-Установщик отказывает, если в `~/.local/bin` уже есть чужой файл с тем же именем.
+The macOS `git` is the portable [dugite-native](https://github.com/desktop/dugite-native) build from GitHub
+Desktop (git 2.56.1 and git-lfs) without Git Credential Manager. It stores no HTTPS passwords: use SSH
+addresses or `gh auth setup-git`. If a system `git` appears later, the next install removes the link.
+The installer refuses when `~/.local/bin` already holds someone else's file with the same name.
 
-### Другие машины
+### Other machines
 
-Если space открыт на машине из `hc machine ls`, моды ставят туда тот же релиз сами: архив её платформы
-приходит по частям через `hc exec` и сверяется там по `SHA256SUMS`. Вручную: `herdr-tools install -on <машина>`.
+When a space is open on a machine from `hc machine ls`, the mods install the same release there: the archive
+for its platform travels in parts through `hc exec` and is checked there against `SHA256SUMS`. By hand:
+`herdr-tools install -on <machine>`.
 
-### Обновление и удаление
+### Update and uninstall
 
-Обновление: попросите агента добавить layout ещё раз и заменить прежние файлы. Новые моды называют новый
-релиз и ставят его сами. Откат — так же, файлами прежней версии из истории репозитория: моды ставят релиз,
-который называет их `release.js`.
-
-```sh
-herdr-tools doctor      # релиз, CLI и их API, git, ссылки, PATH login shell, пакеты LSP
-herdr-tools uninstall   # ссылки, строки в профиле, папка данных
-```
-
-Удаление — в таком порядке. Сначала переключите layout (`ctrl-shift-l`) и удалите из `~/.config/herdr-app/`
-layout `herdr-ws` и моды, как любую запись галереи. Затем `herdr-tools uninstall`. Если начать с `uninstall`,
-оставшиеся моды при следующем запуске поставят релиз заново.
-
-### Языковые серверы по требованию
-
-Демон `lspd` приходит в релизе, а Node (≈45 МБ) и каждый сервер — отдельными пакетами. Когда в редакторе
-открыт файл, сервера которого нет, в строке состояния появляется **LSP: install …**: клик ставит пакет
-(и Node, если его ещё нет) из того же источника, что и релиз, со сверкой SHA-256. Список: `herdr-tools lsp ls`.
-
-## Что моды делают вне окна
-
-- Запускают программы: `git`, `sh`, `hc`, `open` (macOS) или `xdg-open` (Linux) и CLI релиза. Установка релиза —
-  ещё `curl` или `wget`, `tar`, `shasum` или `sha256sum`; Корзина на macOS — `osascript`.
-- `herdr-agents` читает вход Claude Code (Keychain на macOS, `~/.claude/.credentials.json` на Linux) и Codex
-  (`~/.codex/auth.json`) и с этими токенами спрашивает лимиты у `api.anthropic.com` и `chatgpt.com` — так же,
-  как Orca. Цены моделей берёт из `raw.githubusercontent.com` (LiteLLM). Подробно — [docs/agents.md](docs/agents.md).
-- Ставят релиз herdr-tools с GitHub, если CLI нет или их API другой (`shared/env.js`), и пишут в `~/.local/bin`
-  и, при необходимости, в профиль login shell (см. «Что ставится»).
-- `herdr-tools lsp install` скачивает пакеты из источника релиза.
-
-## Состав
-
-```
-layouts/herdr-ws.json   layout «Herdr + ws»: собирает моды ниже в одно окно
-keys.json               клавиши редактора: агент объединяет их с keys.json Herdr
-RECIPE.md, preview.png  запись галереи Herdr: описание для агента и снимок окна
-LICENSE                 MIT
-mods/
-  code/                 редактор: файлы, вкладки, поиск, LSP          docs/code.md
-  ws-git/               проекты ws (моно- и мультирепо), панель Repos  docs/ws-git.md
-  sheet-side-ws/        форк встроенного sheet-side: пространства по проектам ws   docs/sidebar.md
-  herdr-agents/         Agents settings, лимиты, активность           docs/agents.md
-  sheet-tabs-ws/        клон встроенного sheet-tabs                   docs/agents.md#клоны-встроенных-модов
-  new-menu-ws/          форк встроенного new-menu (меню «+»)          docs/agents.md#клоны-встроенных-модов
-shared/                 модули нескольких модов; копии в mods/ пишет tools/sync-shared.mjs
-  contracts.js          имена модов, блоков layout и shared-ключей, на которые моды опираются друг у друга
-  tools.js, env.js      где лежат CLI релиза и как их запускать здесь и на других машинах, проверка API
-  release.js            релиз, который моды ставят: версия, адрес на GitHub, SHA-256 его SHA256SUMS (пишет make release)
-  bootstrap.js          скрипт установки релиза: моды запускают его, make install — тоже
-upstream/               снимки встроенных модов, от которых отошли форки
-ws/                     Go: CLI ws, herdr-agents, herdr-tools (установщик), herdr-git (bin/git на macOS)   ws/README.md
-lspd/                   демон языковых серверов и его пакеты (packages/)     lspd/README.md
-tools/                  dist.mjs (сборка), release.mjs (закрепление и публикация), bootstrap.mjs (установка dist/),
-                        vendor.mjs (клоны), sync-shared.mjs, deps.json (rg, Node, git для macOS с SHA-256)
-```
-
-Общий модуль правят в `shared/`, затем `make sync-shared`. Копия в `mods/` начинается строкой
-`// Generated from shared/…`, и `make lint` падает, если она разошлась с источником.
-
-## Разработка
-
-Для сборки нужны Go, Node ≥ 22, npm и make; для `make herdr` — rsync, для `make check-linux` — docker,
-для `make publish` — `gh`.
+Update: ask the agent to add the layout again and replace the old files. The new mods name a new release and
+install it themselves. Roll back the same way, with the previous version's files from the repository's history:
+the mods install the release their `release.js` names.
 
 ```sh
-make lint            # копии shared/, node --check, tsc по API установленного Herdr, sh -n скрипта установки, gofmt и go vet
-make test            # node --test, go test -race, тесты lspd
-make install         # релиз для этого компьютера в dist/ и его установка тем же скриптом, что у модов
-make herdr           # моды и layout этой копии в домашнюю папку Herdr, поверх прежних (разработка)
-make check           # lint, test, install, herdr, check-upstream, herdr-app check каждого мода, herdr-tools doctor
-make dist            # релизы для darwin и linux, arm64 и amd64
-make check-linux     # релизы Linux в контейнерах docker: удалённая установка, CLI, Node, языковые серверы
-make check-upstream  # код 1, если Herdr поменял встроенные моды, от которых сделаны клоны
-make sync-upstream   # после обновления Herdr: клоны заново, форки — трёхсторонним слиянием
+herdr-tools doctor      # release, CLIs and their API, git, links, login shell PATH, LSP packages
+herdr-tools uninstall   # links, profile lines, data folder
 ```
 
-### Выпуск релиза
+Uninstall in this order. First switch the layout (`ctrl-shift-l`) and remove the `herdr-ws` layout and the mods
+from `~/.config/herdr-app/`, as for any gallery entry. Then run `herdr-tools uninstall`. If you start with
+`uninstall`, the remaining mods install the release again on their next start.
 
-```sh
-make release   # dist/ для четырёх платформ; shared/release.js и его копии в модах называют этот dist/
-git add -A && git commit -m "Release $(cat VERSION)" && git push
-make publish   # gh release create v<VERSION> с архивами и SHA256SUMS этого dist/, тег на этот коммит
-```
+### Language servers on demand
 
-`make publish` отказывает, если `release.js` не называет текущий `dist/`, есть незакоммиченное или коммит не
-запушен. `make install` и `make check` пересобирают `dist/` только для этого компьютера: после них снова
-`make release` (сборка воспроизводима, `release.js` не изменится). Нужен `gh`, вошедший в GitHub. Галерея Herdr находит репозиторий по теме `herdr-layout`
-(`gh repo edit antaresgdf/herdr-tools --add-topic herdr-layout`) и показывает его в течение часа.
+The `lspd` daemon comes in the release; Node (≈45 MB) and each server are separate packages. When the editor
+shows a file whose server is missing, the status bar shows **LSP: install …**: a click installs the package
+(and Node, if it is not there yet) from the same source as the release, with a SHA-256 check.
+List: `herdr-tools lsp ls`.
 
-Версия релиза — в `VERSION`. API между модами и CLI — `API` в `ws/internal/version` и `shared/tools.js`:
-поднимайте обе вместе при любом изменении команд или JSON, которое старый мод прочитал бы неверно.
+## What the mods do outside the window
 
-## Лицензия
+The full list, with the files written and the network destinations: [SECURITY.md](SECURITY.md).
 
-[MIT](LICENSE). Релизы содержат чужие программы со своими лицензиями: ripgrep (MIT или Unlicense), Node (MIT),
-`libatomic` из Debian (GPL с исключением для runtime-библиотек GCC) и, на macOS, git (GPL-2.0) из dugite-native:
-откуда взять его исходники, сказано в `git/README` релиза.
+- They run programs: `git`, `sh`, `hc`, `open` (macOS) or `xdg-open` (Linux) and the release's CLIs. Installing
+  the release also runs `curl` or `wget`, `tar`, `shasum` or `sha256sum`; the macOS Trash runs `osascript`.
+- `herdr-agents` reads the Claude Code sign-in (Keychain on macOS, `~/.claude/.credentials.json` on Linux) and
+  the Codex sign-in (`~/.codex/auth.json`) and with these tokens asks `api.anthropic.com` and `chatgpt.com`
+  for the plan limits, as Orca does. It reads model prices from `raw.githubusercontent.com` (LiteLLM).
+  Details: [docs/agents.md](docs/agents.md).
+- `ws message` (the **✦ Generate** button) sends the staged diff to the provider of the commit agent.
+- They install the herdr-tools release from GitHub when a CLI is missing or has another API (`shared/env.js`),
+  and write to `~/.local/bin` and, when needed, the login shell profile (see [What gets installed](#what-gets-installed)).
+- `herdr-tools lsp install` downloads packages from the release's source.
+
+## Documentation
+
+| Page | Kind | What it covers |
+|---|---|---|
+| [Getting started](docs/getting-started.md) | tutorial | first project, first task, first commit |
+| [How-to guides](docs/how-to.md) | how-to | share the config, add repositories, change origin, remote machines, project agents, repair |
+| [Troubleshooting](docs/troubleshooting.md) | how-to | `herdr-tools doctor`, PATH, tasks that refuse, limits, language servers |
+| [Concepts](docs/concepts.md) | explanation | projects and tasks, why a worktree per task, `ws check`, the release and its checks, clones of shipped mods |
+| [ws/README.md](ws/README.md) | reference | `ws` CLI: `.ws.json`, every command, `ws check` findings; `herdr-agents` and `herdr-tools` CLIs |
+| [docs/ws-git.md](docs/ws-git.md) | reference | `ws-git` mod: Repos panel, history, diff tabs, New task, New space, Repositories |
+| [docs/sidebar.md](docs/sidebar.md) | reference | `sheet-side-ws` mod: spaces grouped by project |
+| [docs/code.md](docs/code.md) | reference | `code` mod: editor, Files panel, search, keys, limits |
+| [docs/agents.md](docs/agents.md) | reference | `herdr-agents` mod: Agents settings, limits, activity; the **+** menu; clones of shipped mods |
+| [lspd/README.md](lspd/README.md), [lspd/PROTOCOL.md](lspd/PROTOCOL.md) | reference | language-server daemon and its protocol |
+| [Glossary](docs/glossary.md) | reference | terms, in English and Russian |
+| [RECIPE.md](RECIPE.md) | gallery | the gallery entry for an agent: what the layout shows and how to check it |
+| [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md) | project | changes per release; what the mods access and how to report a vulnerability |
+
+Every page has a Russian translation next to it (`*.ru.md`), except `RECIPE.md`, `CHANGELOG.md` and the glossary,
+which holds both languages. The English page is the source of truth.
+
+## Contributing
+
+Build, tests, the repository layout and the release process are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE). The releases contain third-party programs under their own licenses: ripgrep (MIT or Unlicense),
+Node (MIT), `libatomic` from Debian (GPL with the GCC runtime library exception) and, on macOS, git (GPL-2.0)
+from dugite-native: the release's `git/README` says where to get its sources.

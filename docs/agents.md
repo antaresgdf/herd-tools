@@ -1,117 +1,120 @@
-# Мод herdr-agents
+# The herdr-agents mod
 
-Агенты в Herdr: какие агенты предлагает меню «+», скиллы Herdr для них, лимиты планов Claude Code и Codex,
-дашборд активности. Данные даёт CLI `herdr-agents` из [`ws`](../ws/README.md); мод их показывает.
+**English** | [Русский](agents.ru.md)
 
-## Что видно
+Agents in Herdr: which agents the **+** menu offers, Herdr's skills for them, the plan limits of Claude Code and
+Codex, an activity dashboard. The `herdr-agents` CLI from [`ws`](../ws/README.md) provides the data; the mod shows it.
 
-- **Agents settings** — шестерёнка в заголовке Agents (сайдбар `herdr-ws`) или «Agents settings…» в палитре.
-  - *Agents*: агенты из `knownAgents()` Herdr, установленные сверху. Переключатель убирает агента из меню «+»
-    на всех машинах. Звезда делает агента агентом по умолчанию: он первый в меню, на клавише 1.
-    Выключенный агент перестаёт быть агентом по умолчанию.
-  - *Skills*: скиллы `herdr-app` и `herdr-core` для агентов. Каждая папка получает свою копию, и
-    установка в одну не меняет другие. `~/.agents/skills` общая: её читают Codex, Gemini, OpenCode, Amp,
-    Copilot, Pi… Она показана, только если такой агент установлен. У Claude Code, Cursor, Droid, Grok,
-    Kiro и Antigravity свои папки. Скилл не содержит руководства: он загружает вывод `herdr-app --skill`
-    или `hc --skill`, поэтому не устаревает. Состояния: Installed, Outdated (старая копия Herdr),
-    Not installed, Not Herdr's (чужое, в том числе любая ссылка: замена только с подтверждением, папка
-    уходит в Корзину, ссылка удаляется). Ошибка действия остаётся под строкой скилла до следующего действия.
-  - *Usage*: какие лимиты показывать и как часто спрашивать (1, 5, 10, 15 или 30 минут; по умолчанию раз в минуту).
-- **Блок Limits** под списком агентов: по строке на окно — название, полоса, процент и когда окно сбросится
-  (`17:20` сегодня, `Sun 07:00` в ближайшие дни, `Dec 17` позже). Иконка провайдера стоит на его первой строке.
-  - Свёрнут (по умолчанию): окно сессии (`5h`) и самое заполненное недельное (`7d` или `7d Fable`). Другое окно
-    (недельное по модели, Extra) получает строку, когда провайдер помечает его активным или не `normal`,
-    или оно заполнено на 70% и больше.
-  - Развёрнут (клик по «Limits ›», запоминается): все окна всех провайдеров.
-  - Узкая панель: `13·8` — сессия и неделя, цвет по окну ближе всего к лимиту.
-  - Подсказка строки: план и все окна со временем сброса и остатком до него; клик открывает дашборд.
-    Блок сам подгоняет свою высоту.
-- **Agent activity** — вкладка («Agent activity» в палитре, клик по блоку Limits; открытая в space вкладка выбирается, новая не создаётся). Колонка по центру, до 1200 px: лимиты, агенты сейчас
-  (по статусу или по space, клик — `agent.focus`), время по статусам за сегодня, токены и оценка стоимости
-  по API-ценам за 7/30/90 дней: по дням, моделям и папкам проектов.
+## What you see
 
-## Откуда данные
+- **Agents settings** — the gear in the Agents header (the `herdr-ws` sidebar) or "Agents settings…" in the palette.
+  - *Agents*: agents from Herdr's `knownAgents()`, installed ones first. The switch removes an agent from the
+    **+** menu on all machines. The star makes an agent the default one: first in the menu, on key 1.
+    An agent that is turned off stops being the default.
+  - *Skills*: the `herdr-app` and `herdr-core` skills for agents. Each folder gets its own copy, and installing
+    into one does not change the others. `~/.agents/skills` is shared: Codex, Gemini, OpenCode, Amp, Copilot,
+    Pi… read it. It is shown only when such an agent is installed. Claude Code, Cursor, Droid, Grok, Kiro and
+    Antigravity have their own folders. A skill holds no guide: it loads the output of `herdr-app --skill` or
+    `hc --skill`, so it does not go stale. States: Installed, Outdated (an old Herdr copy), Not installed,
+    Not Herdr's (someone else's, including any link: replaced only after confirmation, a folder goes to the Trash,
+    a link is deleted). An action's error stays under the skill's row until the next action.
+  - *Usage*: which limits to show and how often to ask (1, 5, 10, 15 or 30 minutes; once a minute by default).
+- **Limits block** under the agent list: a row per window — name, bar, percentage and when the window resets
+  (`17:20` today, `Sun 07:00` in the coming days, `Dec 17` later). The provider's icon is on its first row.
+  - Folded (default): the session window (`5h`) and the fullest weekly one (`7d` or `7d Fable`). Another window
+    (weekly per model, Extra) gets a row when the provider marks it active or not `normal`, or when it is 70% full
+    or more.
+  - Unfolded (click "Limits ›", remembered): all windows of all providers.
+  - Narrow panel: `13·8` — session and week, colored by the window closest to its limit.
+  - A row's tooltip: the plan and all windows with reset time and what is left until then; a click opens the
+    dashboard. The block fits its height itself.
+- **Agent activity** — a tab ("Agent activity" in the palette, or a click on the Limits block; a tab already open
+  in the space is selected, no new one is created). A center column up to 1200 px: limits, agents now (by status
+  or by space, a click runs `agent.focus`), time per status today, tokens and estimated cost at API prices for
+  7/30/90 days: by day, model and project folder.
 
-- **Лимиты**: `herdr-agents limits`. Окна размечены группой (`session`, `weekly`, `extra`, `other`), моделью
-  (`scope`), словом провайдера (`severity`) и флагом `active`. Claude — список `limits[]` ответа
-  `GET https://api.anthropic.com/api/oauth/usage` (все лимиты, по моделям тоже) и `extra_usage`, с токеном
-  Claude Code из Keychain (`Claude Code-credentials`; на Linux `~/.claude/.credentials.json`). Codex —
-  `GET https://chatgpt.com/backend-api/wham/usage` с токеном из `~/.codex/auth.json`. Так же делает Orca.
-  Токены только читаются и никогда не обновляются: обновление сменило бы их под работающими агентами.
-  Истёкший токен не отправляется. Блок спрашивает только пока окно видно, по умолчанию раз в минуту; отказ
-  (429, сеть) удваивает паузу до часа и уважает `Retry-After`. Пауза хранится в shared `agents.limits` и
-  действует после перезапуска Herdr; сразу спрашиваются только отчёты старого формата.
-- **Токены**: `herdr-agents tokens` читает `~/.claude/projects/**/*.jsonl` и `~/.codex/{sessions,archived_sessions}`.
-  Кэш (`~/Library/Caches/herdr-agents/tokens.gob`) помнит, докуда прочитан каждый файл: повторный проход
-  читает только дописанное. Ответ Claude, скопированный в другой транскрипт при resume, считается один раз.
-  У Codex считается прирост `total_token_usage`; время и итог события дают ему id, поэтому ответ,
-  скопированный в другой транскрипт, тоже считается один раз. Транскрипт, начало которого изменилось,
-  читается заново. Стоимость — по таблице LiteLLM (раз в сутки), по каждому ответу: запись в кэш на час
-  по своей цене (`cache_creation_input_token_cost_above_1hr`), длинный промпт — по цене порога
-  (`*_above_NNNk_tokens`). Модель без цены или ответ, который таблица не может оценить, оставляют
-  строку без стоимости.
-- **Активность**: блок Limits записывает смены статусов агентов в
-  `~/.config/herdr-app/data/herdr-agents/activity/YYYY-MM-DD.jsonl` и хранит 14 дней. Пишет только пока
-  виден layout `herdr-ws`: блок живёт в нём. При выходе из Herdr или уходе блока каждый агент получает
-  событие `stop`, поэтому время без наблюдения не считается. Перезагрузка мода продолжает с последних
-  статусов из файла и не добавляет событий. После падения Herdr время до следующего старта засчитывается
-  последнему статусу. В полночь новый файл начинается со статусов всех агентов.
+## Where the data comes from
 
-## Меню «+»
+- **Limits**: `herdr-agents limits`. Windows are labeled with a group (`session`, `weekly`, `extra`, `other`), a
+  model (`scope`), the provider's word (`severity`) and an `active` flag. Claude — the `limits[]` list of the
+  `GET https://api.anthropic.com/api/oauth/usage` answer (all limits, per model too) and `extra_usage`, with the
+  Claude Code token from the Keychain (`Claude Code-credentials`; on Linux `~/.claude/.credentials.json`).
+  Codex — `GET https://chatgpt.com/backend-api/wham/usage` with the token from `~/.codex/auth.json`. Orca does the
+  same. Tokens are only read and never refreshed: a refresh would swap them under running agents.
+  An expired token is not sent. The block asks only while the window is visible, once a minute by default; a
+  refusal (429, network) doubles the pause up to an hour and respects `Retry-After`. The pause is kept in shared
+  `agents.limits` and survives a Herdr restart; only reports in the old format are asked again at once.
+- **Tokens**: `herdr-agents tokens` reads `~/.claude/projects/**/*.jsonl` and `~/.codex/{sessions,archived_sessions}`.
+  The cache (`~/Library/Caches/herdr-agents/tokens.gob`) remembers how far each file was read: the next pass reads
+  only what was appended. A Claude answer copied into another transcript on resume counts once. For Codex the
+  growth of `total_token_usage` counts; the event's time and total give it an id, so an answer copied into
+  another transcript also counts once. A transcript whose beginning changed is read again. The cost comes from
+  the LiteLLM table (once a day), per answer: a one-hour cache write at its own price
+  (`cache_creation_input_token_cost_above_1hr`), a long prompt at the threshold price (`*_above_NNNk_tokens`).
+  A model without a price, or an answer the table cannot price, leaves the row without a cost.
+- **Activity**: the Limits block records agents' status changes in
+  `~/.config/herdr-app/data/herdr-agents/activity/YYYY-MM-DD.jsonl` and keeps 14 days. It records only while the
+  `herdr-ws` layout is shown: the block lives in it. When Herdr quits or the block goes away, each agent gets a
+  `stop` event, so unobserved time does not count. A mod reload continues from the last statuses in the file and
+  adds no events. After a Herdr crash the time until the next start counts toward the last status. At midnight a
+  new file starts with the statuses of all agents.
 
-`new-menu-ws` — форк встроенного `new-menu` (см. ниже). Пункты зависят от пространства (`wsmenu.js`):
+## The + menu
 
-- Terminal, агенты (установленные и не выключенные, по умолчанию первый, клавиши 1–9), **Agents settings…**.
-  Неустановленные агенты в меню не показываются: их скрывают и включают в настройках.
-- **New space…** — мастер ws-git (папка, затем состав проекта), а не встроенный `space.new`.
-  Подсказки ⌘N нет: клавиша по-прежнему вызывает встроенный `space.new`.
-- В проекте ws (shared `ws.spaces` сайдбара): **New task…** (`ws up` с выбором агента), **Open task…**,
+`new-menu-ws` is a fork of the shipped `new-menu` (see below). Its items depend on the space (`wsmenu.js`):
+
+- Terminal, agents (installed and not turned off, the default first, keys 1–9), **Agents settings…**.
+  Agents that are not installed are not shown in the menu: you hide and show them in the settings.
+- **New space…** — the ws-git wizard (a folder, then the project's repositories), not the built-in `space.new`.
+  No ⌘N hint: the key still runs the built-in `space.new`.
+- In a ws project (the sidebar's shared `ws.spaces`): **New task…** (`ws up` with an agent choice), **Open task…**,
   **Repositories…**.
-- Worktree одного репо меню не предлагает: в проекте это обошло бы `ws`, а вне проекта New / Open worktree
-  есть в меню пространства в сайдбаре.
+- The menu offers no single-repository worktree: in a project it would bypass `ws`, and outside a project
+  New / Open worktree is in the space menu in the sidebar.
 
-Спецификации диалогов ws-git — в `shared/dialogs.js`; форк получает копию (`shared/manifest.json`).
+The ws-git dialog specs are in `shared/dialogs.js`; the fork gets a copy (`shared/manifest.json`).
 
-## Клоны встроенных модов
+## Clones of shipped mods
 
-Layout `herdr-ws` не ссылается на встроенные моды, которые меняет: вместо `sheet-tabs` и `new-menu` в нём
-клоны `sheet-tabs-ws` и `new-menu-ws` (`tools/clones.json`).
+The `herdr-ws` layout does not refer to the shipped mods it changes: in place of `sheet-tabs` and `new-menu` it
+uses the clones `sheet-tabs-ws` and `new-menu-ws` (`tools/clones.json`).
 
-- **Форк** (`"fork": true`) — клон, который мы меняем. `upstream/<клон>/` хранит клон в том виде, в каком
-  он сделан из встроенного мода, от которого отошёл форк. `make sync-upstream` делает трёхстороннее слияние
-  (`git merge-file`): снимок — база, `mods/<клон>/` — наши правки, новый встроенный мод — их. Файл, который
-  мы не меняли, берётся новым; наш собственный файл (`wsmenu.js`) остаётся. Конфликт, как в git, оставляет
-  маркеры в файле и код выхода 1: разрешите их и выполните `make check`. Снимок при этом уже новый, и
-  следующая синхронизация не принесёт те же изменения снова.
+- **A fork** (`"fork": true`) is a clone we change. `upstream/<clone>/` holds the clone as it was made from the
+  shipped mod the fork branched from. `make sync-upstream` does a three-way merge (`git merge-file`): the
+  snapshot is the base, `mods/<clone>/` is our edits, the new shipped mod is theirs. A file we did not change is
+  taken new; a file of our own (`wsmenu.js`) stays. A conflict, as in git, leaves markers in the file and exit
+  code 1: resolve them and run `make check`. The snapshot is already new by then, so the next sync does not bring
+  the same changes again.
 
-- Клон — это встроенный мод без изменений, кроме одной строки в каждом файле: `from "herdr"` становится
-  `from "./herdr.js"`. Shim `shared/clone/herdr.js` отдаёт весь API Herdr, кроме трёх функций:
-  - `knownAgents()` без выключенных агентов и с агентом по умолчанию первым (`shared/catalog.js`);
-  - `openOverlay()` открывает клоны вместо встроенных модов: «+» в `sheet-tabs-ws` открывает `new-menu-ws`,
-    а `sheet-tabs-ws` — собственные меню;
-  - `shared`/`setShared` переносят собственные ключи мода (`new-menu.agents` → `new-menu-ws.agents`),
-    чтобы встроенное меню других layout'ов не видело отфильтрованный кэш.
-- `mods/<клон>/` — снимок встроенного мода с переписанным импортом, плюс shim и его модули из `shared/`. В `mod.json` клона записано
-  `cloned_from`: версия Herdr и хэши файлов из `installed.json`.
-- После обновления Herdr диалог Agents settings показывает предупреждение, если встроенный мод изменился,
-  и `make check-upstream` выходит с кодом 1. Тогда:
+- A clone is the shipped mod unchanged except for one line in each file: `from "herdr"` becomes
+  `from "./herdr.js"`. The `shared/clone/herdr.js` shim exports all of Herdr's API except three functions:
+  - `knownAgents()` without the turned-off agents and with the default agent first (`shared/catalog.js`);
+  - `openOverlay()` opens the clones in place of the shipped mods: **+** in `sheet-tabs-ws` opens `new-menu-ws`,
+    and `sheet-tabs-ws` opens its own menus;
+  - `shared`/`setShared` move the mod's own keys (`new-menu.agents` → `new-menu-ws.agents`), so the shipped menu
+    of other layouts does not see the filtered cache.
+- `mods/<clone>/` is a snapshot of the shipped mod with the import rewritten, plus the shim and its modules from
+  `shared/`. The clone's `mod.json` records `cloned_from`: the Herdr version and the file hashes from `installed.json`.
+- After a Herdr update the Agents settings dialog shows a warning when a shipped mod changed, and
+  `make check-upstream` exits with code 1. Then:
 
   ```sh
-  make sync-upstream   # копирует встроенные моды заново, переписывает импорт, тесты, установка, herdr-app check
+  make sync-upstream   # copies the shipped mods again, rewrites the import, tests, install, herdr-app check
   ```
 
-  Синхронизация отказывается и оставляет старый снимок, если встроенный мод импортирует `herdr` не одной
-  строкой `from "herdr"` или в нём есть файл с именем файла клона.
+  The sync refuses and keeps the old snapshot when a shipped mod imports `herdr` other than in one line
+  `from "herdr"`, or has a file with the name of a clone file.
 
-## Установка
+## Install
 
-Ставится вместе со всем окружением: см. [README](../README.md#установка). `ui.js`, `catalog.js` и `clones.js` — копии из `shared/`.
+Installed with the whole environment: see [README](../README.md#install). `ui.js`, `catalog.js` and `clones.js` are
+copies from `shared/`.
 
-## Разработка
+## Development
 
-- Чистая логика без импорта `herdr` — `shared/catalog.js`, `usage.js`, `activity.js`, `stats.js`, `skills.js`,
-  `drift.js`, `shared/clone/clonekit.js`, `mods/new-menu-ws/wsmenu.js`; тесты `node --test`.
-- `shared/catalog.js` копируется и в ws-git: диалог New task берёт из него агентов (`taskAgents`).
-- Представления — `settings.js`, `panel.js`, `dashboard.js`; `main.js` выбирает по `props().view`
+- Pure logic without a `herdr` import: `shared/catalog.js`, `usage.js`, `activity.js`, `stats.js`, `skills.js`,
+  `drift.js`, `shared/clone/clonekit.js`, `mods/new-menu-ws/wsmenu.js`; tests with `node --test`.
+- `shared/catalog.js` is also copied into ws-git: the New task dialog takes agents from it (`taskAgents`).
+- Views: `settings.js`, `panel.js`, `dashboard.js`; `main.js` picks one by `props().view`
   (`settings`, `usage`, `activity`).
-- Go-часть — `ws/internal/{limits,tokens,pricing,skills}`, команда `ws/cmd/herdr-agents`.
+- The Go part: `ws/internal/{limits,tokens,pricing,skills}`, the `ws/cmd/herdr-agents` command.

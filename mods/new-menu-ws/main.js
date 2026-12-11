@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { theme, spaces, panes, knownAgents, run, openOverlay, closeOverlay, props, window, keys, shared, setShared } from "./herdr.js";
-// Fork of Herdr's new-menu (see herdr-agents/README.md): the rows below the
+// Fork of Herdr's new-menu (see docs/agents.md): the rows below the
 // agents follow ws (wsmenu.js); agents not installed give way to Agents settings.
 import { placeItems, menuHeight } from "./wsmenu.js";
 import { newTaskDialog, openTaskDialog, reposDialog, spaceDialog, wsPlace, WS_SPACES } from "./dialogs.js";

@@ -1,0 +1,95 @@
+# Contributing to herdr-tools
+
+**English** | [Русский](CONTRIBUTING.ru.md)
+
+How the repository is built, tested and released. For what herdr-tools does, see the [README](README.md);
+for the design behind it, see [docs/concepts.md](docs/concepts.md).
+
+## Requirements
+
+Go, Node ≥ 22, npm and make. `make herdr` also needs rsync, `make check-linux` docker, `make publish` `gh`
+signed in to GitHub. `make lint` type-checks the mods against the installed Herdr's API, so Herdr must be installed.
+
+## Repository layout
+
+```
+layouts/herdr-ws.json   layout "Herdr + ws": puts the mods below into one window
+keys.json               editor keys: the agent merges them into Herdr's keys.json
+RECIPE.md, preview.png  Herdr gallery entry: description for the agent and a window snapshot
+LICENSE                 MIT
+mods/
+  code/                 editor: files, tabs, search, LSP                      docs/code.md
+  ws-git/               ws projects (mono- and multi-repo), Repos panel       docs/ws-git.md
+  sheet-side-ws/        fork of the shipped sheet-side: spaces by ws project  docs/sidebar.md
+  herdr-agents/         Agents settings, limits, activity                     docs/agents.md
+  sheet-tabs-ws/        clone of the shipped sheet-tabs                       docs/agents.md#clones-of-shipped-mods
+  new-menu-ws/          fork of the shipped new-menu (the "+" menu)           docs/agents.md#clones-of-shipped-mods
+shared/                 modules several mods use; tools/sync-shared.mjs writes their copies into mods/
+  contracts.js          names of mods, layout blocks and shared keys the mods rely on in each other
+  tools.js, env.js      where the release's CLIs are and how to run them here and on other machines, API check
+  release.js            the release the mods install: version, GitHub address, SHA-256 of its SHA256SUMS (written by make release)
+  bootstrap.js          the release install script: the mods run it, and so does make install
+upstream/               snapshots of the shipped mods the forks branched from
+ws/                     Go: ws, herdr-agents, herdr-tools (installer), herdr-git (bin/git on macOS)   ws/README.md
+lspd/                   language-server daemon and its packages (packages/)                          lspd/README.md
+tools/                  dist.mjs (build), release.mjs (pin and publish), bootstrap.mjs (install dist/),
+                        vendor.mjs (clones), sync-shared.mjs, deps.json (rg, Node, macOS git with SHA-256)
+```
+
+Edit a shared module in `shared/`, then run `make sync-shared`. A copy in `mods/` starts with the line
+`// Generated from shared/…`, and `make lint` fails when it differs from its source.
+
+## Build and test
+
+```sh
+make lint            # shared/ copies, node --check, tsc against the installed Herdr's API, sh -n of the install script, gofmt and go vet
+make test            # node --test, go test -race, lspd tests
+make install         # this computer's release into dist/ and its install by the same script the mods use
+make herdr           # this checkout's mods and layout into Herdr's home, over the old ones (development)
+make check           # lint, test, install, herdr, check-upstream, herdr-app check of each mod, herdr-tools doctor
+make dist            # releases for darwin and linux, arm64 and amd64
+make check-linux     # Linux releases in docker containers: remote install, CLIs, Node, language servers
+make check-upstream  # exit 1 when Herdr changed the shipped mods the clones are made from
+make sync-upstream   # after a Herdr update: clones again, forks by three-way merge
+```
+
+Run `make lint` before `make test`. A fix or a change in behavior comes with a test that shows it.
+
+Where to look first:
+
+- `ws` commands: `ws/cmd/ws`, `ws/internal/*`; see [ws/README.md](ws/README.md#development).
+- Logic of the mods without a `herdr` import lives in plain modules with `node --test` tests next to them
+  (for example `mods/sheet-side-ws/group.js`, `shared/catalog.js`).
+- A new language server: [lspd/README.md](lspd/README.md#a-new-server).
+- After a Herdr update: [docs/agents.md](docs/agents.md#clones-of-shipped-mods).
+
+## The API between the mods and the CLIs
+
+`API` in `ws/internal/version` and in `shared/tools.js`: raise both together on any change to commands or JSON
+that an old mod would read wrong. A mod that finds a CLI with another API installs the release it names.
+
+## Documentation
+
+- English pages are the source of truth. Each has a Russian translation next to it, `<name>.ru.md`, with the
+  language switcher on top. Change both in the same change; if you cannot translate, say so in the change.
+- Use the terms of the [glossary](docs/glossary.md).
+- `CHANGELOG.md` gets a line under `## [Unreleased]` for each change people notice.
+
+## Release
+
+1. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [<version>] - <date>`, add a new empty `## [Unreleased]`
+   and update the links at the bottom. Set the same version in `VERSION`.
+2. Build, pin, commit, publish:
+
+   ```sh
+   make release   # dist/ for four platforms; shared/release.js and its copies in the mods name this dist/
+   git add -A && git commit -m "Release $(cat VERSION)" && git push
+   make publish   # gh release create v<VERSION> with this dist/'s archives and SHA256SUMS, tag on this commit
+   ```
+
+`make release` and `make publish` refuse when `CHANGELOG.md` has no section for `VERSION`; the GitHub release
+takes its notes from that section. `make publish` also refuses when `release.js` does not name the current
+`dist/`, when something is uncommitted or the commit is not pushed. `make install` and `make check` rebuild
+`dist/` for this computer only: run `make release` again after them (the build is reproducible, `release.js`
+does not change). The Herdr gallery finds the repository by the `herdr-layout` topic
+(`gh repo edit antaresgdf/herdr-tools --add-topic herdr-layout`) and shows it within an hour.
