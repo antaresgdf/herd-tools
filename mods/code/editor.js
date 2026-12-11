@@ -677,8 +677,11 @@ export class FileView {
         const mode = toggledMode(doc.lang.viewer, doc.mode);
         if (mode !== doc.mode) { doc.mode = mode; this.focusEditor(); }
         // Opening the preview again renders the diagrams that failed: the cause may have passed.
-        // A renderer installed from a terminal shows here too.
-        if (mode === "preview") this.markdown?.retry((d) => (d.state === "error" && !d.final) || d.state === "missing", cx);
+        // A renderer installed from a terminal shows here too. Images are read anew: their files may have changed.
+        if (mode === "preview") {
+          this.markdown?.retry((d) => (d.state === "error" && !d.final) || d.state === "missing", cx);
+          this.markdown?.reloadPictures(cx);
+        }
         return;
       }
       case "wrap": if (doc.state) { doc.wrap = !doc.wrap; doc.state.set_soft_wrap(doc.wrap); } return;
@@ -863,7 +866,7 @@ export class FileView {
     if (doc.kind === "loading") return div().size_full().flex().items_center().justify_center().child(spinner(t, 16));
     if (doc.kind === "image") return this.renderImage(t);
     if (doc.kind === "text" && doc.lang.viewer === "markdown" && doc.mode === "preview") {
-      this.markdown ??= new MarkdownPreview(`md-${this.pane}`, doc.name, (url, cx) => this.followLink(url, cx));
+      this.markdown ??= new MarkdownPreview(`md-${this.pane}`, doc.name, (url, cx) => this.followLink(url, cx), { dir: dirname(this.path), machine: this.machine });
       this.markdown.update(doc.text(), t.background, cx);
       return div().id("md-wrap").size_full().overflow_y_scrollbar()
         .on_size_change((size, cx) => this.measureBody(size, cx))

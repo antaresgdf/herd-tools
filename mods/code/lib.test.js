@@ -7,7 +7,7 @@ import { rgArgs, parseRg } from "./lib/search.js";
 import * as history from "./lib/history.js";
 import { languageOf, initialMode, toggledMode } from "./lib/lang.js";
 import { diagnosticCounts, diagnosticAt, statusFields, fieldsRoom, fitFields, fieldWidth } from "./lib/status.js";
-import { splitDiagrams, previewParts, appearanceOf, diagramKey, svgSize, fitWidth, pruneIndex, CACHE_DAYS, diagramArgs, columnWidth, zoomLimits, zoomBy, clampPan, zoomAround, diagramFiles, pngArgs, sharpRegion, regionFile, cacheFile, staleRegions, MAX_ZOOM, BACKDROP_PX, RASTER_PX, PAGE_WIDTH } from "./lib/diagrams.js";
+import { splitParts, previewParts, imageTarget, appearanceOf, diagramKey, svgSize, fitWidth, pruneIndex, CACHE_DAYS, diagramArgs, columnWidth, zoomLimits, zoomBy, clampPan, zoomAround, diagramFiles, pngArgs, sharpRegion, regionFile, cacheFile, staleRegions, MAX_ZOOM, BACKDROP_PX, RASTER_PX, PAGE_WIDTH } from "./lib/diagrams.js";
 import { parse as parseEc, globToRegExp, resolve as resolveEc } from "./lib/editorconfig.js";
 import { fromBase64, imageSize, formatSize } from "./lib/bytes.js";
 import { relative, ancestors, resolve, validName } from "./lib/paths.js";
@@ -258,34 +258,67 @@ test("status: the fields' room leaves out the bar's padding and the gap beside t
 
 test("diagrams: a mermaid fence becomes a diagram between the Markdown around it", () => {
   const md = "# Title\n\nBefore.\n\n```mermaid\nflowchart LR\n  A-->B\n```\n\nAfter.\n";
-  assert.deepEqual(splitDiagrams(md).parts, [
+  assert.deepEqual(splitParts(md).parts, [
     { kind: "markdown", text: "# Title\n\nBefore.\n" },
     { kind: "diagram", source: "flowchart LR\n  A-->B" },
     { kind: "markdown", text: "\nAfter.\n" },
   ]);
-  assert.deepEqual(splitDiagrams("~~~ Mermaid title\ngraph TD\n~~~\r\n").parts, [{ kind: "diagram", source: "graph TD" }], "tildes, case, an info string, CRLF");
-  assert.deepEqual(splitDiagrams("  ```mermaid\n  graph TD\n    A\n  ```").parts, [{ kind: "diagram", source: "graph TD\n  A" }], "the fence's indent leaves its lines");
+  assert.deepEqual(splitParts("~~~ Mermaid title\ngraph TD\n~~~\r\n").parts, [{ kind: "diagram", source: "graph TD" }], "tildes, case, an info string, CRLF");
+  assert.deepEqual(splitParts("  ```mermaid\n  graph TD\n    A\n  ```").parts, [{ kind: "diagram", source: "graph TD\n  A" }], "the fence's indent leaves its lines");
 });
 
 test("diagrams: code, a longer fence, a quote and an open fence stay Markdown", () => {
   const nested = "````markdown\n```mermaid\ngraph TD\n```\n````";
-  assert.deepEqual(splitDiagrams(nested).parts, [{ kind: "markdown", text: nested }], "a mermaid fence inside another code block is code");
+  assert.deepEqual(splitParts(nested).parts, [{ kind: "markdown", text: nested }], "a mermaid fence inside another code block is code");
   const longer = "````mermaid\ngraph TD\n```\nstill\n````";
-  assert.deepEqual(splitDiagrams(longer).parts, [{ kind: "diagram", source: "graph TD\n```\nstill" }], "a shorter fence does not close a longer one");
+  assert.deepEqual(splitParts(longer).parts, [{ kind: "diagram", source: "graph TD\n```\nstill" }], "a shorter fence does not close a longer one");
   for (const md of ["> ```mermaid\n> graph TD\n> ```", "```mermaid\ngraph TD\n", "    ```mermaid\n    graph TD\n    ```", "```js\nx\n```", "``` mermaid`x\ny\n```"]) {
-    assert.ok(splitDiagrams(md).parts.every((p) => p.kind === "markdown"), md);
+    assert.ok(splitParts(md).parts.every((p) => p.kind === "markdown"), md);
   }
 });
 
 test("diagrams: link definitions reach every Markdown part, footnotes and code do not", () => {
   const md = "See [docs][d].\n\n```mermaid\ngraph TD\n```\n\nAgain [docs][d].\n\n[d]: https://x.test\n[^1]: a note\n\n```\n[c]: in code\n```";
-  assert.deepEqual(splitDiagrams(md).definitions, ["[d]: https://x.test"]);
+  assert.deepEqual(splitParts(md).definitions, ["[d]: https://x.test"]);
   const parts = previewParts(md);
   assert.equal(parts.length, 3);
   assert.ok(parts[0].text.endsWith("\n\n[d]: https://x.test"));
   assert.ok(!parts[2].text.includes("[c]: in code\n\n[d]"), "definitions go after the part, once");
   const plain = "Text [x][y]\n\n[y]: /z";
   assert.deepEqual(previewParts(plain), [{ kind: "markdown", text: plain }], "without diagrams the document is one part, as it is");
+});
+
+test("images: a line of nothing but images becomes image parts between the Markdown", () => {
+  const md = "Intro.\n\n![Window](shots/window.png)\n![a](<with space.png> \"title\")  ![b](/abs/b.svg 'b')\n\nAfter.";
+  assert.deepEqual(splitParts(md).parts, [
+    { kind: "markdown", text: "Intro.\n" },
+    { kind: "image", src: "shots/window.png", alt: "Window" },
+    { kind: "image", src: "with space.png", alt: "a" },
+    { kind: "image", src: "/abs/b.svg", alt: "b" },
+    { kind: "markdown", text: "\nAfter." },
+  ]);
+});
+
+test("images: an image in text, a quote, a list, a link or code stays Markdown", () => {
+  for (const md of ["See ![x](x.png) here", "> ![x](x.png)", "- ![x](x.png)", "[![x](x.png)](https://x.test)", "```\n![x](x.png)\n```", "    ![x](x.png)", "![x][ref]"]) {
+    assert.ok(splitParts(md).parts.every((p) => p.kind === "markdown"), md);
+  }
+});
+
+test("images: definitions reach the Markdown parts around an image", () => {
+  const md = "See [d][d].\n\n![x](x.png)\n\n[d]: https://x.test";
+  const parts = previewParts(md);
+  assert.equal(parts.length, 3);
+  assert.ok(parts[0].text.endsWith("\n\n[d]: https://x.test"));
+});
+
+test("images: a src is a path from the document's folder or a web address", () => {
+  assert.deepEqual(imageTarget("shots/a%20b.png", "/docs/plans"), { path: "/docs/plans/shots/a b.png" });
+  assert.deepEqual(imageTarget("../x.png?raw=1#top", "/docs/plans"), { path: "/docs/x.png" });
+  assert.deepEqual(imageTarget("/abs/x.png", "/docs"), { path: "/abs/x.png" });
+  assert.deepEqual(imageTarget("file:///abs/x.png", "/docs"), { path: "/abs/x.png" });
+  assert.deepEqual(imageTarget("100%.png", "/d"), { path: "/d/100%.png" }, "a stray % is part of the name");
+  assert.deepEqual(imageTarget("https://x.test/a.png", "/d"), { url: "https://x.test/a.png" });
 });
 
 test("diagrams: the look follows the background, the key the source and look", () => {

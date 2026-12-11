@@ -6,6 +6,15 @@ version without a section here, and the GitHub release takes its notes from that
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-11
+
+### Added
+
+- Code editor: images in the Markdown preview. A line of nothing but images (`![alt](src)`) shows them, no wider
+  than the column; a click opens the image as its link would. A path counts from the document's folder and is
+  read from the document's machine, up to 5 MB; a web address shows as a link and is not fetched. Opening the
+  preview again reads the images anew. An image inside text, a quote, a list or a link stays as text.
+
 ## [0.8.0] - 2026-12-11
 
 ### Added
@@ -83,7 +92,8 @@ The first public release: herdr-tools as a Herdr gallery entry.
 - The code editor: files as Herdr tabs, search, Quick Open, language servers on demand.
 - Agents settings, plan limits of Claude Code and Codex, the agent activity dashboard.
 
-[Unreleased]: https://github.com/antaresgdf/herdr-tools/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/antaresgdf/herdr-tools/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/antaresgdf/herdr-tools/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/antaresgdf/herdr-tools/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/antaresgdf/herdr-tools/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/antaresgdf/herdr-tools/releases/tag/v0.6.0

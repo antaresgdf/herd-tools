@@ -1,8 +1,10 @@
-// Mermaid diagrams in the Markdown preview, as data: where the diagrams are
-// in a document, the parts the preview draws, the cache's names and sizes.
+// Mermaid diagrams and images in the Markdown preview, as data: where they
+// are in a document, the parts the preview draws, the cache's names and sizes.
 // Herdr's Markdown view shows no images, so the preview draws the Markdown
-// between diagrams as its own parts and each diagram as an image between them.
+// between them as its own parts and each diagram or image between them.
 // The view (preview.js) renders and shows them.
+
+import { resolve } from "./paths.js";
 
 // The bound on one diagram's source, in bytes: herdr-tools' MaxDiagramSource
 // (ws/internal/install/diagram.go). The source is a command argument.
@@ -65,19 +67,27 @@ const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 // A link reference definition on one line: `[label]: url`. Footnotes
 // (`[^1]: …`) are left alone: each part would show them again.
 const DEFINITION = /^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*\S/;
+// An inline image: `![alt](src)`, `![alt](<src with spaces>)`, with an
+// optional title. A line of nothing but images is a block of images.
+const IMAGE_SRC = String.raw`!\[([^\]]*)\]\(\s*(<[^>\n]*>|[^\s)]+)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)`;
+const IMAGE_LINE = new RegExp(String.raw`^ {0,3}(?:${IMAGE_SRC}[ \t]*)+$`);
+const IMAGE_ONE = new RegExp(IMAGE_SRC, "g");
 
 /**
- * splitDiagrams cuts Markdown at its fenced ```mermaid (or ~~~mermaid) blocks.
+ * splitParts cuts Markdown at its fenced ```mermaid (or ~~~mermaid) blocks and
+ * at its lines of nothing but images (`![alt](src)`).
  * Only fences that start a line (up to three spaces in) count, as CommonMark
  * says; a fence in a blockquote stays code. A block that never closes stays
  * Markdown: it is a diagram being typed. Fences inside other code blocks are
- * code. Parts are {kind: "markdown", text} and {kind: "diagram", source}.
+ * code, and so are images there. An image inside text, a quote, a list or a
+ * link stays Markdown. Parts are {kind: "markdown", text},
+ * {kind: "diagram", source} and {kind: "image", src, alt}: src as written.
  * Link reference definitions outside code are listed too: each Markdown part
  * needs them for its links, as the document has one set.
  * @param {string} markdown
- * @returns {{parts: ({kind: "markdown", text: string, openAt?: number} | {kind: "diagram", source: string})[], definitions: string[]}}
+ * @returns {{parts: ({kind: "markdown", text: string, openAt?: number} | {kind: "diagram", source: string} | {kind: "image", src: string, alt: string})[], definitions: string[]}}
  */
-export function splitDiagrams(markdown) {
+export function splitParts(markdown) {
   const lines = markdown.split(/\r?\n/);
   const parts = [], definitions = [];
   let from = 0; // first line of the Markdown not yet in a part
@@ -110,10 +120,34 @@ export function splitDiagrams(markdown) {
       fence = { char: open[2][0], length: open[2].length, indent: open[1].length, start: i, diagram: language === "mermaid" };
       continue;
     }
+    if (IMAGE_LINE.test(line)) {
+      markdownUpTo(i);
+      for (const m of line.matchAll(IMAGE_ONE)) {
+        const src = m[2].startsWith("<") ? m[2].slice(1, -1) : m[2];
+        parts.push({ kind: "image", src, alt: m[1] });
+      }
+      from = i + 1;
+      continue;
+    }
     if (DEFINITION.test(line)) definitions.push(line.trim());
   }
   markdownUpTo(lines.length, fence ? fence.start : null);
   return { parts, definitions };
+}
+
+/**
+ * imageTarget is where an image's src points, from the folder of the document
+ * that names it: {url} for a web address (the preview does not fetch it), or
+ * {path}, absolute. A file: URL and percent escapes count as a path.
+ * @param {string} src @param {string} dir
+ * @returns {{url: string} | {path: string}}
+ */
+export function imageTarget(src, dir) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(src) && !/^file:/i.test(src)) return { url: src };
+  const raw = src.replace(/^file:\/\//i, "").split(/[?#]/)[0];
+  let path = raw;
+  try { path = decodeURIComponent(raw); } catch { /* a stray % is part of the name */ }
+  return { path: resolve(dir, path) };
 }
 
 // stripIndent removes up to n spaces a fence's own indent put before its lines.
@@ -124,14 +158,14 @@ function stripIndent(line, n) {
 }
 
 /**
- * previewParts are the parts the preview draws: with diagrams, each Markdown
- * part ends with the document's link reference definitions, so a link in one
- * part finds a definition written in another.
+ * previewParts are the parts the preview draws: with diagrams or images, each
+ * Markdown part ends with the document's link reference definitions, so a
+ * link in one part finds a definition written in another.
  * @param {string} markdown
  */
 export function previewParts(markdown) {
-  const { parts, definitions } = splitDiagrams(markdown);
-  if (!parts.some((p) => p.kind === "diagram") || !definitions.length) return parts;
+  const { parts, definitions } = splitParts(markdown);
+  if (parts.every((p) => p.kind === "markdown") || !definitions.length) return parts;
   const block = definitions.join("\n");
   return parts.map((p) => {
     if (p.kind !== "markdown") return p;

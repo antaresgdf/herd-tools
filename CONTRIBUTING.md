@@ -77,6 +77,20 @@ that an old mod would read wrong. A mod that finds a CLI with another API instal
 
 ## Release
 
+### Which part of the version to raise
+
+Versions follow [Semantic Versioning](https://semver.org/). Before 1.0 the major version stays 0, and the other
+two parts take its roles:
+
+- **Minor** (`0.Y.0`): something stops working as before, for people or between the mods and the CLIs: the
+  `API` is raised (see above), a settings key, a `.ws.json` field or a file format is renamed or dropped and
+  the old one is no longer read, a feature is removed or behaves differently, a newer Herdr is required.
+- **Patch** (`0.y.Z`): everything that stays compatible: new features, fixes, interface, documentation.
+
+1.0.0 comes when the commands, settings and file formats are declared stable.
+
+### Steps
+
 1. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [<version>] - <date>`, add a new empty `## [Unreleased]`
    and update the links at the bottom. Set the same version in `VERSION`.
 2. Build, pin, commit, publish:
