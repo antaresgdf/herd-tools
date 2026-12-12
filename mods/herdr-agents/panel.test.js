@@ -1,0 +1,23 @@
+import "../../tools/fakes/hooks.mjs";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { railText } from "./usage.js";
+
+const { UsagePanel } = await import("./panel.js");
+
+test("the sidebar shows every window in group order, including saved windows after a failure", () => {
+  const panel = new UsagePanel({}, null, false);
+  panel.windowRow = (_t, _id, _tip, w) => w.name;
+  const rows = (report) => panel.providerRows({}, { key: "claude", name: "Claude Code" }, report, {}, 0);
+  const windows = [
+    { name: "5h", group: "session", used_percent: 14, active: false },
+    { name: "7d", group: "weekly", used_percent: 40.7, active: true },
+    { name: "7d Fable", group: "weekly", used_percent: 6.9, severity: "normal", active: false },
+  ];
+  assert.deepEqual(rows({ windows }), ["5h", "7d", "7d Fable"]);
+  assert.equal(railText({ windows }), "14·41");
+  const saved = [{ name: "Extra", group: "extra", used_percent: 40 }, ...windows];
+  assert.deepEqual(rows({ code: "network", windows: saved }), ["5h", "7d", "7d Fable", "Extra"]);
+  panel.row = (_t, _id, tip) => ({ tip, child() { return this; } });
+  assert.deepEqual(rows({ code: "network", windows: [] }).map((row) => row.tip), ["Claude Code\nOffline"]);
+});

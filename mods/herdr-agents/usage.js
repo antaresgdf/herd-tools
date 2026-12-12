@@ -195,26 +195,12 @@ export const byGroup = (windows) => [...(windows ?? [])]
   .sort((a, b) => (GROUPS.indexOf(a.w.group) + 1 || 9) - (GROUPS.indexOf(b.w.group) + 1 || 9) || a.i - b.i)
   .map(({ w }) => w);
 
-// needsAttention: a window that gets a row of its own in the sidebar.
-export const needsAttention = (w) => w.active || windowLevel(w) !== "normal";
-
-// slots picks what the sidebar shows: the session window and the fullest
-// weekly one; other windows that need attention get rows of their own.
+// slots picks the fullest session and weekly windows for the narrow rail.
 export function slots(report) {
   const windows = report?.windows ?? [];
   const fullest = (group) => windows.filter((w) => w.group === group)
     .reduce((top, w) => (!top || w.used_percent > top.used_percent ? w : top), null);
-  const session = fullest("session");
-  const weekly = fullest("weekly");
-  const attention = byGroup(windows).filter((w) => w !== session && w !== weekly && needsAttention(w));
-  return { session, weekly, attention };
-}
-
-// sidebarWindows are a provider's sidebar rows, in order: session, weekly,
-// then those that need attention. The tooltip and Activity show every window.
-export function sidebarWindows(report) {
-  const { session, weekly, attention } = slots(report);
-  return [session, weekly, ...attention].filter(Boolean);
+  return { session: fullest("session"), weekly: fullest("weekly") };
 }
 
 // railText is a provider's limits on the narrow rail: "13·8".

@@ -32,11 +32,9 @@ agents (Claude Code, Codex, OpenCode), an activity dashboard. The `herdr-agents`
   a machine's report it has not renewed for three intervals is not shown: an account that shows already (here or from another machine; Claude Code and Codex name their account)
   shows once, another one gets rows named "Claude Code · vps". A sign-in that names no account (OpenCode) shows
   per machine.
-  - Folded (default): the session window (`5h`) and the fullest weekly one (`7d` or `7d Fable`). Another window
-    (weekly per model, Extra) gets a row when the provider marks it active or not `normal`, or when it is 70% full
-    or more.
-  - Unfolded (click "Limits ›", remembered): all windows of all providers.
-  - Narrow panel: `13·8` — session and week, colored by the window closest to its limit.
+  - Every window the provider reports gets a row, including per-model limits (`7d Fable`) and Extra.
+  - The narrow panel shows the session and the fullest weekly window (`13·8`), colored by the window closest
+    to its limit.
   - A row's tooltip: the plan and all windows with reset time and what is left until then; a click opens the
     dashboard. The block fits its height itself.
 - **Agent activity** — a tab ("Agent activity" in the palette, or a click on the Limits block; a tab already open

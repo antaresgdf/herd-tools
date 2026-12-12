@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { activityTab, machineChoices, setDefault, setEnabled, settingsDialog, settingsRows, taskAgents, visibleAgents, visibleCache } from "./catalog.js";
-import { DEFAULT_INTERVAL, FORMAT, answered, asking, byGroup, describe, hasPlanLimits, listed, merged, nextAsk, problem, railLevel, railText, resetAt, resetIn, seriesSlot, sidebarWindows, slots, toAsk, usageSettings, enabledProviders, waitMin, withChoice, windowLevel } from "./usage.js";
+import { DEFAULT_INTERVAL, FORMAT, answered, asking, byGroup, describe, hasPlanLimits, listed, merged, nextAsk, problem, railLevel, railText, resetAt, resetIn, seriesSlot, slots, toAsk, usageSettings, enabledProviders, waitMin, withChoice, windowLevel } from "./usage.js";
 import { ActivityLog, bySpace, dayKey, diffAgents, durations, expired, lastStates, machineOf, parseLog, placeName, serial, serialize, span } from "./activity.js";
 import { compact, days, money, summarize } from "./stats.js";
 import { Actions, action, cliArgs, rows } from "./skills.js";
@@ -203,7 +203,7 @@ test("windowLevel takes the higher of the provider's word and the thresholds", (
   assert.equal(problem({ code: "unsupported" }), "No plan limits");
 });
 
-test("slots show session and the fullest weekly window; others only when they need attention", () => {
+test("the narrow rail shows the session and the fullest weekly window", () => {
   const report = { windows: [
     win("5h", "session", 13, { active: true }),
     win("7d", "weekly", 8),
@@ -215,14 +215,10 @@ test("slots show session and the fullest weekly window; others only when they ne
   const s = slots(report);
   assert.equal(s.session.name, "5h");
   assert.equal(s.weekly.name, "7d Fable");
-  assert.deepEqual(s.attention.map((w) => w.name), ["7d Opus", "Extra"]);
-  assert.deepEqual(sidebarWindows(report).map((w) => w.name), ["5h", "7d Fable", "7d Opus", "Extra"]);
   assert.equal(railText(report), "13·30");
   assert.equal(railLevel(report), "warning");
   const codex = { windows: [win("7d", "weekly", 9)] };
   assert.equal(slots(codex).session, null);
-  assert.deepEqual(sidebarWindows(codex).map((w) => w.name), ["7d"]);
-  assert.deepEqual(sidebarWindows({ windows: [] }), []);
   assert.equal(railText(codex), "9");
   assert.equal(railText({ windows: [] }), "–");
 });

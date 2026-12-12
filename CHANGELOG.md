@@ -6,6 +6,13 @@ version without a section here, and the GitHub release takes its notes from that
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-12
+
+### Fixed
+
+- The Limits block hid windows such as Claude Code's `7d Fable` and Extra when usage was low. The wide sidebar
+  now shows every reported window on its own row.
+
 ## [0.9.0] - 2026-12-12
 
 Spaces on other machines (`hc machine ls`): the panels, the editor and the dialogs work there, with that machine's
@@ -185,7 +192,8 @@ The first public release: herdr-tools as a Herdr gallery entry.
 - The code editor: files as Herdr tabs, search, Quick Open, language servers on demand.
 - Agents settings, plan limits of Claude Code and Codex, the agent activity dashboard.
 
-[Unreleased]: https://github.com/antaresgdf/herdr-tools/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/antaresgdf/herdr-tools/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/antaresgdf/herdr-tools/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/antaresgdf/herdr-tools/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/antaresgdf/herdr-tools/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/antaresgdf/herdr-tools/compare/v0.7.0...v0.8.0

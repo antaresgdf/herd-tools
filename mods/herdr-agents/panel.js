@@ -1,8 +1,6 @@
-// The sidebar's Limits block, under Agents: per agent with plan limits (those
-// signed in here, or as the person chose in settings), the session window
-// and the fullest weekly one, plus a line for any other window near its end.
-// Every window is in the tooltip and in Activity. It also asks for the limits
-// on schedule and keeps the activity log, because it is always in the layout.
+// The sidebar's Limits block under Agents shows every window of each enabled
+// provider. The narrow rail summarizes the session and week. The block asks
+// for limits on schedule and keeps the activity log because it is always in the layout.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import * as fs from "fs/promises";
@@ -11,7 +9,7 @@ import { ActivityLog, expired, serial } from "./activity.js";
 import { settingsDialog } from "./catalog.js";
 import { fetchLimits, fetchMachineLimits, reachable } from "./cli.js";
 import { openActivity } from "./nav.js";
-import { FOUND, LIMITS, MACHINE_LIMITS, SETTINGS, byGroup, enabledProviders, hasPlanLimits, machineExtras, machineProviders, MACHINE_STALE_INTERVALS, percent, shownHere, problem, railLevel, railText, resetAt, sidebarWindows, usageSettings } from "./usage.js";
+import { FOUND, LIMITS, MACHINE_LIMITS, SETTINGS, byGroup, enabledProviders, hasPlanLimits, machineExtras, machineProviders, MACHINE_STALE_INTERVALS, percent, shownHere, problem, railLevel, railText, resetAt, usageSettings } from "./usage.js";
 import { levelColor, meter, programIcon, windowLine } from "./widgets.js";
 
 export const LOG_DIR = () => `${appHome()}/data/herdr-agents/activity`;
@@ -154,19 +152,19 @@ export class UsagePanel {
       .on_click(() => openActivity());
   }
 
-  // providerRows are a provider's sidebar windows, one per line. The
-  // provider's icon leads its first line.
+  // Every window gets a row in tooltip order. The icon leads the first row.
   providerRows(t, provider, report, limits, now) {
     const icon = programIcon(t, provider, 13);
     const issue = report ? problem(report) : null;
-    const tip = report?.windows?.length ? [`${provider.name}${report.plan ? ` (${report.plan})` : ""}`, ...byGroup(report.windows).map((w) => windowLine(w, now)), ...(issue ? [issue] : [])].join("\n")
+    const windows = byGroup(report?.windows);
+    const tip = windows.length ? [`${provider.name}${report.plan ? ` (${report.plan})` : ""}`, ...windows.map((w) => windowLine(w, now)), ...(issue ? [issue] : [])].join("\n")
       : `${provider.name}\n${issue ?? limits?.error ?? "Checking…"}`;
     const id = `agent-usage-${provider.key}`;
-    if (!report?.windows?.length) {
+    if (!windows.length) {
       return [this.row(t, id, tip).child(icon)
         .child(div().flex_1().truncate().text_color(issue || limits?.error ? t.blocked : t.dim).child(issue ?? (limits?.error ? "Could not read limits" : "Checking…")))];
     }
-    return sidebarWindows(report).map((w, i) => this.windowRow(t, `${id}-${i}`, tip, w, now, i === 0 ? icon : div().w(13).flex_none()));
+    return windows.map((w, i) => this.windowRow(t, `${id}-${i}`, tip, w, now, i === 0 ? icon : div().w(13).flex_none()));
   }
 
   // windowRow is one window: name, meter, percent and when it starts over.
