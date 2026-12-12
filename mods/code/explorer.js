@@ -23,7 +23,9 @@ export class Explorer {
   // event handlers, so the inline field is one state, reused.
   constructor(panel) {
     this.panel = panel;
-    this.ws = null;
+    this.ws = null; // the workspace shown; null: none, and nothing here can be acted on
+    this.watchRun = 0; // the watch loop that may go on (watch): a tree left and shown again starts another
+    this.left = null; // the last one, while the next is worked out (leave)
     this.scroll = VirtualListScrollHandle.new();
     this.input = InputState.new({ value: "" });
     this.input.on("submit", (_e, cx) => this.finishInline(cx));
@@ -36,6 +38,7 @@ export class Explorer {
     this.listings = new Map();
     this.expanded = new Set();
     this.loading = new Set();
+    this.loads.clear();
     this.decor = new Decorations();
     this.selected = null;
     this.inline = null;
@@ -44,12 +47,57 @@ export class Explorer {
     this.revealed = null;
   }
 
+  // leave takes the workspace away while the focused space's is worked out. Its
+  // tree is kept: that space may be on the same folder (show).
+  leave() {
+    if (!this.ws) return;
+    this.stopFollowing();
+    this.left = this.ws;
+    this.ws = null;
+    this.inline = null;
+    this.error = null;
+  }
+
+  // why says why no workspace is shown.
+  why() {
+    return this.error ?? (this.left ? "Looking for the folder…" : "No folder");
+  }
+
+  stopFollowing() {
+    this.watchRun++;
+    this.watching?.cancel();
+    this.watching = null;
+    this.polling?.cancel();
+    this.polling = null;
+  }
+
+  // unavailable leaves the workspace shown: the focused space's could not be
+  // worked out (its machine is away or busy), and another's tree must not stay
+  // under it, actionable. why is shown instead.
+  unavailable(why) {
+    this.stopFollowing();
+    this.ws = null;
+    this.left = null;
+    this.reset();
+    this.error = why;
+  }
+
   // show switches to a workspace: {root, name, machine, space}. The caller
   // re-renders; the work starts from render (pump).
   show(ws, cx) {
-    if (this.ws?.root === ws.root && this.ws?.machine === ws.machine) { this.ws = ws; return; }
-    this.watching?.cancel();
-    this.watching = null;
+    // The same place again (another space on the same folder): the running watch
+    // follows this.ws by identity, so the workspace is updated where it is.
+    const same = (w) => w?.root === ws.root && w?.machine === ws.machine;
+    if (same(this.ws)) { Object.assign(this.ws, ws); return; }
+    if (same(this.left)) { // the tree left a moment ago: shown again, and looked at again, as nothing followed it meanwhile
+      this.ws = Object.assign(this.left, ws);
+      this.left = null;
+      this.refreshDue = true;
+      this.watchDue = true;
+      return;
+    }
+    this.stopFollowing();
+    this.left = null;
     this.ws = ws;
     this.reset();
     this.expanded = new Set(JSON.parse(localStorage.getItem(`expanded:${ws.machine ?? ""}:${ws.root}`) ?? "[]"));
@@ -86,6 +134,7 @@ export class Explorer {
   // only a folder opens it too (compact folders), listed in the next round.
   async load(rels, cx) {
     const ws = this.ws;
+    if (!ws) return;
     let todo = [...new Set(rels)].filter((rel) => !this.loading.has(rel));
     while (todo.length && this.ws === ws) {
       for (const rel of todo) this.loading.add(rel);
@@ -131,17 +180,25 @@ export class Explorer {
       do {
         this.gitAgain = false;
         const ws = this.ws;
+        if (!ws) break;
         const repos = await io.repositories(ws.root, ws.machine);
         const statuses = await io.gitStatus(ws.root, repos, ws.machine);
-        if (this.ws !== ws) return;
+        if (this.ws !== ws) continue; // another workspace: its own look, asked for meanwhile, is next
         const decor = new Decorations();
         for (const { repo, status } of statuses) decor.addRepo(repo, status);
         this.decor = decor;
         cx.notify();
       } while (this.gitAgain);
+    } catch {
+      // The machine went away or is busy: the markers stay as they were, the next look asks again.
     } finally {
       this.gitBusy = false;
       cx.notify();
+    }
+    // A look asked for while this one ran, and dropped when it failed.
+    if (this.gitAgain) {
+      this.gitAgain = false;
+      await this.refreshGit(cx);
     }
   }
 
@@ -149,19 +206,21 @@ export class Explorer {
   // machine, and a home folder (its caches change all the time), are polled.
   watch(ws, cx) {
     if (ws.machine || ws.root === home()) {
-      cx.timer.every(REMOTE_POLL, (cx) => {
+      this.polling?.cancel();
+      this.polling = cx.timer.every(REMOTE_POLL, (cx) => {
         if (this.ws !== ws || this.panel.tab !== "files") return;
         this.refreshDue = true;
         cx.notify();
       });
       return;
     }
+    const run = ++this.watchRun;
     cx.spawn(async (cx) => {
-      while (this.ws === ws) {
+      while (this.ws === ws && run === this.watchRun) {
         this.watching = watchFolder(ws.root);
         let changed;
         try { changed = await this.watching; } catch { return; }
-        if (this.ws !== ws || !changed.length) continue;
+        if (this.ws !== ws || run !== this.watchRun || !changed.length) continue;
         const folders = new Set();
         let all = false, git = false;
         for (const path of changed) {
@@ -181,6 +240,7 @@ export class Explorer {
           continue;
         }
         await cx.sleep(300);
+        if (this.ws !== ws) continue; // folders of the place left
         await this.load([...folders], cx);
         if (git) await this.refreshGit(cx);
         await cx.sleep(700);
@@ -200,6 +260,7 @@ export class Explorer {
     if (opened) this.saveExpanded();
     this.selected = rel;
     cx.spawn(async (cx) => {
+      if (!this.ws) return;
       await this.load(["", ...folders].filter((f) => !this.listings.has(f)), cx);
       this.scrollTo(rel);
       cx.notify();
@@ -213,6 +274,7 @@ export class Explorer {
   }
 
   visible() {
+    if (!this.ws) return [];
     return treeRows(this.listings, this.expanded, { showIgnored: this.showIgnored, ignored: (p) => this.decor.ignored(p) });
   }
 
@@ -277,21 +339,29 @@ export class Explorer {
 
   finishInline(cx) {
     const inl = this.inline, ws = this.ws;
+    if (!inl || !ws) return; // the field was taken away with its tree
     const name = inl.input.value().trim();
     if (!validName(name)) { inl.error = "Enter a name without empty parts, \".\" or \"..\"."; cx.notify(); return; }
     const rel = inl.parent ? `${inl.parent}/${name}` : name;
     cx.spawn(async (cx) => {
+      let error = null;
       try {
         if (inl.mode === "newFile") await io.createFile(join(ws.root, rel), ws.machine);
         else if (inl.mode === "newFolder") await io.createFolder(join(ws.root, rel), ws.machine);
         else if (rel !== inl.target) await io.rename(join(ws.root, inl.target), join(ws.root, rel), ws.machine);
       } catch (e) {
-        inl.error = String(e?.message ?? e);
+        error = String(e?.message ?? e);
+      }
+      if (error) {
+        if (this.inline === inl) inl.error = error;
+        else notify({ title: `${name} in ${[ws.machine, ws.name].filter(Boolean).join(" · ")}`, body: error, level: "error" });
         cx.notify();
         return;
       }
-      this.cancelInline(cx);
+      if (this.ws !== ws) return; // the panel shows another place now: nothing of this one opens there
+      if (this.inline === inl) this.cancelInline(cx);
       await this.load(inl.mode === "rename" ? [inl.parent, dirname("/" + inl.target).slice(1)] : [inl.parent], cx);
+      if (this.ws !== ws) return;
       this.selected = rel;
       if (inl.mode === "newFile") this.openRel(rel, false);
       this.refreshGit(cx);
@@ -301,6 +371,7 @@ export class Explorer {
 
   async remove(rel, cx) {
     const ws = this.ws;
+    if (!ws) return;
     const row = this.visible().find((r) => r.path === rel);
     const what = row?.dir ? "folder" : "file";
     const choice = await this.panel.replies.ask("confirm", {
@@ -309,12 +380,17 @@ export class Explorer {
       buttons: [{ id: "cancel", label: "Cancel" }, { id: "trash", label: "Move to Trash", kind: "danger" }],
     }, { width: 400, height: 140 });
     if (choice !== "trash") return;
+    if (this.ws !== ws) { // the question was about a tree that is not shown any more
+      notify({ title: "Delete", body: `${rel} was not moved to the Trash: the panel shows another folder now.`, level: "warning" });
+      return;
+    }
     try {
       await io.trash(join(ws.root, rel), ws.machine);
     } catch (e) {
       notify({ title: "Delete", body: String(e?.message ?? e), level: "error" });
       return;
     }
+    if (this.ws !== ws) return;
     await this.load([dirname("/" + rel).slice(1)], cx);
     this.refreshGit(cx);
   }
@@ -323,7 +399,7 @@ export class Explorer {
     const row = this.visible().find((r) => r.path === rel);
     if (!row) return;
     this.selected = rel;
-    const local = !this.ws.machine;
+    const ws = this.ws, local = !ws.machine;
     const items = [
       ...(row.dir ? [] : [{ id: "open", label: "Open" }, { separator: true }]),
       { id: "newFile", label: "New File…" }, { id: "newFolder", label: "New Folder…" }, { separator: true },
@@ -334,6 +410,7 @@ export class Explorer {
     ];
     cx.notify();
     const choice = await this.panel.replies.ask("menu", { items }, { kind: "popup", width: 230, height: menuHeight(items) });
+    if (this.ws !== ws) return; // the menu was of a tree that is not shown any more
     const full = join(this.ws.root, rel);
     const folder = row.dir ? full : dirname(full);
     if (choice === "open") this.openRel(rel, false);
@@ -378,7 +455,7 @@ export class Explorer {
   // --- render ---
 
   render(t, cx) {
-    if (!this.ws) return div().p(14).text_color(t.dim).child("No folder");
+    if (!this.ws) return div().p(14).text_color(this.error ? t.blocked : t.dim).child(this.why());
     this.pump(cx);
     // The file of the space's focused editor; it stays marked while the
     // focus is here, in the tree.
@@ -389,7 +466,7 @@ export class Explorer {
     const activeRel = this.activePath ? relative(this.ws.root, this.activePath) : null;
     if (activeRel && activeRel !== this.revealed) { this.revealed = activeRel; this.reveal(this.activePath, cx); }
     const dirty = new Set(files.filter((f) => f.dirty).map((f) => relative(this.ws.root, f.path)));
-    const problems = this.panel.problemCounts(this.ws.root);
+    const problems = this.panel.problemCounts(this.ws);
     const rows = this.visible();
     const inl = this.inline;
     // The inline field goes after the row being renamed, or first in the folder it creates in.

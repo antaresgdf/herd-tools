@@ -12,6 +12,7 @@ import { arrange, topStatus } from "./group.js";
 import { reposDialog, spaceDialog, WS_SPACES } from "./dialogs.js";
 import { KEYS, MODS } from "./contracts.js";
 import { tool } from "./env.js";
+import { execOn, MachineAway, MachineBusy } from "./machines.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -373,21 +374,29 @@ export class SpaceList {
     try {
       // A failed run (a broken task file) means no project to group by: the Repos panel
       // shows ws's own error. ws that can't start on a machine git then answers from is
-      // not installed there: no project either. A machine away is asked again.
+      // not installed there: no project either. A machine away or busy is asked again.
       let unstarted = false;
-      if (!(key in this.ws) || this.wsStale.delete(key)) {
+      if (!(key in this.ws) || this.wsStale.has(key)) {
         try {
           const r = await tool("ws", ["-C", cwd, "where", "--json"], { cwd, on });
           this.ws[key] = r.code === 0 ? JSON.parse(r.stdout) : null;
-        } catch { unstarted = true; }
+          this.wsStale.delete(key);
+        } catch (e) {
+          if (e instanceof MachineAway || e instanceof MachineBusy) throw e;
+          unstarted = true;
+        }
       }
       // Ref-only reads avoid scanning the worktree or waking its index watch.
       // Two reads: a folder name may itself contain a newline.
+      // Through execOn: with ws where, a place holds at most AT_ONCE of the machine core's execs.
       const [r, common] = await both(
-        exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd, on }),
-        exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }),
+        execOn("git", ["rev-parse", "--path-format=absolute", "--show-toplevel"], { cwd, on }),
+        execOn("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on }),
       );
-      if (unstarted) this.ws[key] = null;
+      if (unstarted) {
+        this.ws[key] = null;
+        this.wsStale.delete(key);
+      }
       if (r.code !== 0 || common.code !== 0) {
         // Only git's own "no" is remembered as no repo; anything else is asked again.
         if (!/not a git repository/i.test(r.code !== 0 ? r.stderr : common.stderr)) {
@@ -399,8 +408,8 @@ export class SpaceList {
       // The repo's own .git folder names it; a worktree's top differs from it.
       const top = r.stdout.replace(/\n$/, ""), repo = common.stdout.replace(/\n$/, "");
       const [branch, counts] = await both(
-        exec("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on }),
-        exec("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], { cwd, on }),
+        execOn("git", ["symbolic-ref", "-q", "HEAD"], { cwd, on }),
+        execOn("git", ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"], { cwd, on }),
       );
       const name = repoName(repo);
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];

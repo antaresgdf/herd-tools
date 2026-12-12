@@ -60,6 +60,14 @@ test('concurrent ensure calls start exactly one daemon', async (t) => {
   assert.deepEqual(await cli('stop'), { stopped: false });
 });
 
+test('connect gives a running daemon\'s port and token and starts none', async (t) => {
+  const { cli } = cliEnv(t);
+  assert.deepEqual(await cli('connect'), { running: false });
+  assert.deepEqual(await cli('status'), { running: false }, 'connect started no daemon');
+  const info = await cli('ensure');
+  assert.deepEqual(await cli('connect'), { running: true, ...info });
+});
+
 test('ensure replaces a dead daemon and breaks a stale lock', async (t) => {
   const { dir, cli, stateFile } = cliEnv(t);
   const deadPid = await deadProcessPid();
@@ -92,3 +100,20 @@ async function deadProcessPid() {
   const { stdout } = await run(process.execPath, ['-e', 'console.log(process.pid)']);
   return Number(stdout.trim());
 }
+
+test('herdr-tools names the daemon\'s files after the release', async () => {
+  const { statePaths } = await import('../src/paths.mjs');
+  const named = statePaths({ XDG_STATE_HOME: '/s', HERDR_TOOLS_LSPD_NAME: 'lspd-1.2.3' });
+  assert.deepEqual([named.state, named.lock, named.log], ['/s/herdr-tools/lspd-1.2.3.json', '/s/herdr-tools/lspd-1.2.3.lock', '/s/herdr-tools/lspd-1.2.3.log']);
+  assert.equal(statePaths({ XDG_STATE_HOME: '/s' }).state, '/s/herdr-tools/lspd.json');
+});
+
+test('/id tells the daemon by a hash of its token, without the token', async (t) => {
+  const { cli } = cliEnv(t);
+  const info = await cli('ensure');
+  const { createHash } = await import('node:crypto');
+  const res = await fetch(`http://127.0.0.1:${info.port}/id`);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { id: createHash('sha256').update(info.token).digest('hex').slice(0, 16) });
+  assert.equal((await fetch(`http://127.0.0.1:${info.port}/status`)).status, 401, 'the rest still needs the token');
+});

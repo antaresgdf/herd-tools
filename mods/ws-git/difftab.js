@@ -4,7 +4,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, focused, panes, props, run, setShared, shared, spaces, theme } from "herdr";
 import { diffModel, diffView } from "./diff.js";
-import { diffArgs, diffKey, diffSide, diffTabName, liveRegistry, placeDiff } from "./difftabs.js";
+import { diffArgs, diffKey, diffSide, diffTabName, liveRegistry, placeDiff, sameRoot } from "./difftabs.js";
 import { wsJSON } from "./ws.js";
 import { iconButton, note, spinner, split, EDGE } from "./ui.js";
 import { MODS } from "./contracts.js";
@@ -12,7 +12,7 @@ import { MODS } from "./contracts.js";
 // Shared keys of this mod's copies.
 const TABS = "ws-git.diffs"; // the open diff tabs: {pane: {key}}
 const REQUEST = "ws-git.diff"; // the next diff for a diff tab: {pane, diff, at}
-const CHANGED = "ws-git.changed"; // the Repos panel changed a repository: {dir, at}
+const CHANGED = "ws-git.changed"; // the Repos panel changed a repository: {machine, dir, at}
 
 // A tab or icon button has 6 px before its glyph: this puts the glyph on the EDGE.
 const ICON_INSET = EDGE - 6;
@@ -35,9 +35,9 @@ export function openDiff(diff) {
   run("pane.focus", { pane: place.pane });
 }
 
-// markChanged tells the diff tabs of dir to read their diff again.
-export function markChanged(dir) {
-  setShared(CHANGED, { dir, at: Date.now() });
+// markChanged tells the diff tabs of dir on machine to read their diff again.
+export function markChanged(machine, dir) {
+  setShared(CHANGED, { machine, dir, at: Date.now() });
 }
 
 export class DiffTab {
@@ -63,11 +63,16 @@ export class DiffTab {
   // too, where cx.notify() is not allowed: cx.spawn starts it at once.
   load(cx) {
     const seq = ++this.seq, diff = this.diff;
+    // A tab from before diffs named their machine does not say it.
+    if (diff.machine === undefined) {
+      this.error = "This diff tab does not say which machine it is of: open the diff again from Repos.";
+      return;
+    }
     this.loading = true;
     this.error = null;
     cx.spawn(async (cx) => {
       try {
-        const data = await wsJSON(diff.dir, diffArgs(diff));
+        const data = await wsJSON(diff.dir, diffArgs(diff), { on: diff.machine });
         if (seq !== this.seq) return;
         if (!Array.isArray(data?.lines)) throw new Error("ws printed an unknown diff format: install the herdr-tools release these mods came with");
         this.data = data;
@@ -110,7 +115,7 @@ export class DiffTab {
     const changed = /** @type {any} */ (shared(CHANGED));
     if (changed && changed.at > this.changedAt) {
       this.changedAt = changed.at;
-      if (changed.dir === this.diff.dir) this.load(cx);
+      if (sameRoot(this.diff, changed.machine, changed.dir)) this.load(cx);
     }
     this.tab = panes().find((p) => p.pane === this.pane)?.tab ?? null;
     // Shown again: the files may have changed meanwhile.

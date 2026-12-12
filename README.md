@@ -158,9 +158,13 @@ The installer refuses when `~/.local/bin` already holds someone else's file with
 
 ### Other machines
 
-When a space is open on a machine from `hc machine ls`, the mods install the same release there: the archive
-for its platform travels in parts through `hc exec` and is checked there against `SHA256SUMS`. By hand:
-`herdr-tools install -on <machine>`.
+When a space is open on a machine from `hc machine ls`, or when Herdr reaches it and plan limits are on or the
+Activity tab reads tokens (both are read there too), the mods install the release in use here there: the
+archive for its platform travels in parts through `hc exec` and is checked there against `SHA256SUMS`. The mods
+run that release there by its version, so computers with other releases can use the same machine: a release sent
+from another computer goes in beside the others and leaves a newer one in use for that machine's own shell, and a
+release no mod has asked for in 30 days goes at the next install. By hand: `herdr-tools install -on <machine>`, `herdr-tools doctor -on <machine>`,
+`herdr-tools uninstall -on <machine> [-version V]`.
 
 ### Update and uninstall
 

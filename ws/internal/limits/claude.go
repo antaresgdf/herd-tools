@@ -24,6 +24,7 @@ type ClaudeCreds struct {
 	AccessToken string
 	ExpiresAt   time.Time // zero when unknown
 	Plan        string    // "pro", "max", ...
+	Account     string    // the account's id (.claude.json oauthAccount.accountUuid), "" when unknown
 }
 
 // errSignedOut means Claude Code has no sign-in here.
@@ -95,6 +96,7 @@ func (c *Claude) Fetch(ctx context.Context) Report {
 	headers := map[string]string{"Authorization": "Bearer " + creds.AccessToken, "anthropic-beta": "oauth-2025-04-20"}
 	if bad := get(ctx, c.Client, "claude", c.URL, headers, now, &u); bad != nil {
 		bad.Plan = creds.Plan
+		bad.Account = AccountKey("claude", creds.Account) // a refusal is still of this account
 		return *bad
 	}
 	if u.Limits == nil {
@@ -102,7 +104,7 @@ func (c *Claude) Fetch(ctx context.Context) Report {
 		r.Plan = creds.Plan
 		return r
 	}
-	r := Report{Provider: "claude", Plan: creds.Plan, Windows: []Window{}, FetchedAt: now}
+	r := Report{Provider: "claude", Plan: creds.Plan, Account: AccountKey("claude", creds.Account), Windows: []Window{}, FetchedAt: now}
 	for _, l := range *u.Limits {
 		if w, ok := claudeLimitWindow(l); ok {
 			r.Windows = append(r.Windows, w)
@@ -231,6 +233,36 @@ func ReadClaudeCreds(ctx context.Context) (ClaudeCreds, error) {
 	if err != nil {
 		return ClaudeCreds{}, err
 	}
+	c, err := readClaudeSignIn(ctx, dir, custom)
+	if err == nil {
+		c.Account = claudeAccount(dir, custom)
+	}
+	return c, err
+}
+
+// claudeAccount reads the signed-in account's id from Claude Code's settings
+// file: .claude.json in the home folder, or in CLAUDE_CONFIG_DIR when set.
+func claudeAccount(dir string, custom bool) string {
+	path := filepath.Join(filepath.Dir(dir), ".claude.json")
+	if custom {
+		path = filepath.Join(dir, ".claude.json")
+	}
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var f struct {
+		OAuthAccount *struct {
+			AccountUUID string `json:"accountUuid"`
+		} `json:"oauthAccount"`
+	}
+	if json.Unmarshal(doc, &f) != nil || f.OAuthAccount == nil {
+		return ""
+	}
+	return f.OAuthAccount.AccountUUID
+}
+
+func readClaudeSignIn(ctx context.Context, dir string, custom bool) (ClaudeCreds, error) {
 	if runtime.GOOS == "darwin" {
 		user := os.Getenv("USER")
 		out, err := exec.CommandContext(ctx, "/usr/bin/security", "find-generic-password",

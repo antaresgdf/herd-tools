@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,9 +19,14 @@ import (
 	"strings"
 	"syscall"
 
+	"herdr-tools/ws/internal/fsops"
 	"herdr-tools/ws/internal/install"
+	"herdr-tools/ws/internal/unlock"
 	"herdr-tools/ws/internal/version"
 )
+
+// conflictCode: fs write found the file changed since the editor read it.
+const conflictCode = 4
 
 const usage = `usage: herdr-tools <command> [flags]
 
@@ -28,25 +34,57 @@ commands:
   install -from DIR [-source DIST|URL]
                         install the release in DIR (the mods' install script runs this)
   install -on MACHINE   install the release in use on a machine of hc machine ls
-  doctor [-json]        check the installed release
-  uninstall             remove what herdr-tools installed
+  install -from DIR -keep-newer
+                        install beside a newer release in use, which stays
+  doctor [-json] [-on MACHINE]
+                        check the installed release, here or on a machine
+  uninstall [-version V] [-on MACHINE]
+                        remove what herdr-tools installed, or one release not in use
+  fs read [-limit N] PATH
+                        "KIND SIZE STAMP" (text, binary, large, missing, dir), then a text file's bytes
+  fs stat PATH...       each path's kind, size and stamp: size, mtime, inode, ctime (JSON)
+  fs ls DIR             DIR's sub-folders, git checkouts and ws projects marked (JSON; ~ is home)
+  fs write [-expect STAMP | -new] [-size N] PATH
+                        write stdin to PATH whole, keeping its mode, only over the file
+                        last read (code 4 and its stat otherwise), only when N bytes
+                        came (-size); prints the new stat
   lsp ensure|stop|status
                         the language-server daemon of the code mod
-  lsp install NAME...   install packages (a language server brings the Node runtime)
+  lsp install [-source S] NAME...
+                        install packages (a language server brings the Node runtime), from
+                        where the release came, or S (a folder or an https URL)
+  lsp install -on MACHINE NAME...
+                        install them on a machine for the release in use here; from a folder
+                        release this computer sends the archives the machine lacks
+  lsp install -missing NAME...
+                        the archives an install would bring (JSON), installing nothing
   lsp ls                list the packages
+  lsp remote -on MACHINE
+                        the daemon on a machine (started in a terminal of hc there), reached
+                        through a port forwarded on hc's ssh connection: local port and token (JSON)
   diagram [-appearance light|dark] [-browser] [-out FILE] [--] SOURCE
                         render a Mermaid diagram to SVG (package merman): on stdout,
                         or written whole to FILE; -browser: an HTML page, text as text
   diagram -png [-region X,Y,W,H] (-px WxH | -max N) -out FILE [--] SOURCE
                         a sharp PNG of the diagram or a part of it; prints its viewBox
+  unlock [KEY]          add an SSH key to this machine's agent, its passphrase on stdin
+  unlock -on MACHINE [KEY]
+                        the same there, for the mods' dialog: prints the loopback port and the
+                        token (JSON) with which one connection gives the passphrase
   version               the build and the API it offers the mods (JSON)
 
-Exit codes: 0 done, 1 failed, 2 usage, 3 a package is not installed.
+Exit codes: 0 done, 1 failed, 2 usage, 3 a package is not installed, 4 fs write: the file changed,
+5 lsp remote: no ssh connection to the machine, 6 lsp remote, lsp install -on: the release is not on the machine.
+doctor -on and uninstall -on pass on the code of the run there (97: that release is not there;
+hc's own failures have their own codes).
 `
 
 var errUsage = errors.New("usage")
 
 func main() {
+	if os.Getenv(unlock.AskpassEnv) != "" { // ssh-add asks for the passphrase (unlock.Key)
+		os.Exit(unlock.Answer(os.Stdin, os.Stdout))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
@@ -55,9 +93,13 @@ func main() {
 
 type cli struct {
 	ctx            context.Context
+	stdin          io.Reader
 	stdout, stderr io.Writer
 	paths          install.Paths
 }
+
+// stdin is what fs write reads; tests replace it.
+var stdin io.Reader = os.Stdin
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
@@ -68,11 +110,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	paths, err := install.DefaultPaths()
+	if err == nil {
+		if exe, xerr := os.Executable(); xerr == nil {
+			paths.Pin(exe)
+		}
+	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "herdr-tools:", err)
 		return 1
 	}
-	c := &cli{ctx: ctx, stdout: stdout, stderr: stderr, paths: paths}
+	c := &cli{ctx: ctx, stdin: stdin, stdout: stdout, stderr: stderr, paths: paths}
 	var cmdErr error
 	switch args[0] {
 	case "install":
@@ -85,6 +132,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		cmdErr = c.lsp(args[1:])
 	case "diagram":
 		cmdErr = c.diagram(args[1:])
+	case "fs":
+		cmdErr = c.fs(args[1:])
+	case "unlock":
+		cmdErr = c.unlock(args[1:])
 	case "version":
 		cmdErr = json.NewEncoder(stdout).Encode(version.Get())
 	default:
@@ -104,6 +155,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case errors.Is(cmdErr, install.ErrNotInstalled):
 		_, _ = fmt.Fprintln(stderr, "herdr-tools:", cmdErr)
 		return install.NotInstalledCode
+	case errors.Is(cmdErr, install.ErrNoSSH):
+		_, _ = fmt.Fprintln(stderr, "herdr-tools:", cmdErr)
+		return install.NoSSHCode
+	case errors.Is(cmdErr, install.ErrReleaseGone):
+		_, _ = fmt.Fprintln(stderr, "herdr-tools:", cmdErr)
+		return install.ReleaseGoneCode
 	default:
 		_, _ = fmt.Fprintln(stderr, "herdr-tools:", cmdErr)
 		return 1
@@ -128,6 +185,17 @@ func (c *cli) parse(fs *flag.FlagSet, args []string) error {
 		}
 		return errUsage
 	}
+	// An empty value is an unset variable in a script, not a flag left out:
+	// uninstall -on "" must not mean here, nor -version "" everything.
+	empty := ""
+	fs.Visit(func(f *flag.Flag) {
+		if f.Value.String() == "" && empty == "" {
+			empty = f.Name
+		}
+	})
+	if empty != "" {
+		return c.usageError("-" + empty + " is empty: give it a value or leave it out")
+	}
 	return nil
 }
 
@@ -141,6 +209,8 @@ func (c *cli) install(args []string) error {
 	from := fs.String("from", "", "the release folder to install")
 	source := fs.String("source", "", "the dist folder or URL it came from (LSP packages and other machines' archives come from it)")
 	on := fs.String("on", "", "install the release in use on this machine (hc machine ls)")
+	keepNewer := fs.Bool("keep-newer", false, "leave a newer release in use and put this one beside it (install -on does so on the machine)")
+	archiveSHA := fs.String("archive-sha256", "", "the SHA-256 of the archive DIR came from, kept with the release (install -on passes it)")
 	if err := c.parse(fs, args); err != nil {
 		return err
 	}
@@ -148,7 +218,7 @@ func (c *cli) install(args []string) error {
 		return c.usageError("install takes flags only")
 	}
 	if *on != "" {
-		if *from != "" || *source != "" {
+		if *from != "" || *source != "" || *keepNewer || *archiveSHA != "" {
 			return c.usageError("-on takes no other flags: it installs the release in use, from where it came")
 		}
 		st, err := install.ReadState(c.paths)
@@ -168,7 +238,7 @@ func (c *cli) install(args []string) error {
 		}
 		src = abs
 	}
-	return install.Install(c.ctx, install.Options{From: *from, Source: src, Paths: c.paths, Out: c.stdout})
+	return install.Install(c.ctx, install.Options{From: *from, Source: src, Paths: c.paths, Out: c.stdout, KeepNewer: *keepNewer, ArchiveSHA256: *archiveSHA})
 }
 
 func isURL(s string) bool {
@@ -178,8 +248,18 @@ func isURL(s string) bool {
 func (c *cli) doctor(args []string) error {
 	fs := c.flags("doctor")
 	asJSON := fs.Bool("json", false, "print JSON")
+	on := fs.String("on", "", "check the release on this machine (hc machine ls) instead")
 	if err := c.parse(fs, args); err != nil {
 		return err
+	}
+	if fs.NArg() > 0 {
+		return c.usageError("doctor takes flags only")
+	}
+	if *on != "" {
+		if *asJSON {
+			return c.onMachine(*on, "doctor", "-json")
+		}
+		return c.onMachine(*on, "doctor")
 	}
 	checks := install.Doctor(c.ctx, c.paths)
 	if *asJSON {
@@ -203,10 +283,137 @@ func (c *cli) doctor(args []string) error {
 
 func (c *cli) uninstall(args []string) error {
 	fs := c.flags("uninstall")
+	on := fs.String("on", "", "uninstall on this machine (hc machine ls) instead")
+	version := fs.String("version", "", "remove only this release, one not in use")
 	if err := c.parse(fs, args); err != nil {
 		return err
 	}
+	// "uninstall vps -version 1.0.0": flags after a name are not read, and all of it would go.
+	if fs.NArg() > 0 {
+		return c.usageError("uninstall takes flags only, nothing was removed: " + fs.Arg(0))
+	}
+	if *on != "" {
+		// The release in use there removes: it is there whatever this computer runs.
+		if *version == "" {
+			return c.onMachineWith(*on, "", "uninstall")
+		}
+		return c.onMachineWith(*on, "", "uninstall", "-version", *version)
+	}
+	if *version != "" {
+		return install.RemoveVersion(c.paths, *version, c.stdout)
+	}
 	return install.Uninstall(c.ctx, c.paths, c.stdout, nil)
+}
+
+// fs reads, stats and writes files for the editor on another machine (package fsops).
+func (c *cli) fs(args []string) error {
+	if len(args) == 0 {
+		return c.usageError("fs read|stat|ls|write")
+	}
+	fs := c.flags("fs " + args[0])
+	switch args[0] {
+	case "read":
+		limit := fs.Int64("limit", 7<<20, "the largest text file to print; a larger one is \"large\"")
+		if err := c.parse(fs, args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
+			return c.usageError("fs read takes one path")
+		}
+		return fsops.Read(fs.Arg(0), *limit, c.stdout)
+	case "ls":
+		if err := c.parse(fs, args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
+			return c.usageError("fs ls takes one folder")
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		list, err := fsops.List(fs.Arg(0), home)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(c.stdout).Encode(list)
+	case "stat":
+		if err := c.parse(fs, args[1:]); err != nil {
+			return err
+		}
+		stats, err := fsops.StatAll(fs.Args())
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(c.stdout).Encode(stats)
+	case "write":
+		expect := fs.String("expect", "", "the stamp of the file last read (fs read, fs stat)")
+		create := fs.Bool("new", false, "the file must not exist yet")
+		size := fs.Int64("size", -1, "the bytes stdin brings: fewer (a sender killed) write nothing")
+		if err := c.parse(fs, args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 || (*expect == "") == !*create {
+			return c.usageError("fs write takes -expect STAMP or -new, and one path")
+		}
+		st, err := fsops.Write(fs.Arg(0), *expect, *size, c.stdin,
+			func() (func(), error) { return install.LockWrites(c.paths) })
+		if errors.Is(err, fsops.ErrConflict) {
+			_ = json.NewEncoder(c.stdout).Encode(st)
+			return &exitError{code: conflictCode}
+		}
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(c.stdout).Encode(st)
+	}
+	return c.usageError("fs read|stat|ls|write")
+}
+
+// runCmd runs a program here and gives its output and exit code (install.Cmd).
+// A run that worked gives its stdout only (JSON to read); one that failed
+// gives stderr too, to say why.
+func runCmd(ctx context.Context, program string, args ...string) (string, int, error) {
+	cmd := exec.CommandContext(ctx, program, args...)
+	var out, errOut bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+	err := cmd.Run()
+	var exited *exec.ExitError
+	if errors.As(err, &exited) {
+		return out.String() + errOut.String(), exited.ExitCode(), nil
+	}
+	if err != nil {
+		return out.String() + errOut.String(), -1, err
+	}
+	return out.String(), 0, nil
+}
+
+// onMachine runs herdr-tools args on machine through hc, with the release in
+// use here (the one the mods run there), and passes on what it prints and its exit code.
+func (c *cli) onMachine(machine string, args ...string) error {
+	st, err := install.ReadState(c.paths)
+	if err != nil {
+		return err
+	}
+	if st.Version == "" {
+		return errors.New("install herdr-tools here first")
+	}
+	return c.onMachineWith(machine, st.Version, args...)
+}
+
+// onMachineWith runs herdr-tools args on machine with release version there,
+// "" for the one in use there.
+func (c *cli) onMachineWith(machine, version string, args ...string) error {
+	var err error
+	cmd := exec.CommandContext(c.ctx, "hc", install.ThereArgv(machine, version, args...)...)
+	cmd.Stdout, cmd.Stderr = c.stdout, c.stderr
+	err = cmd.Run()
+	var exited *exec.ExitError
+	if errors.As(err, &exited) {
+		return &exitError{code: exited.ExitCode()}
+	}
+	return err
 }
 
 func (c *cli) diagram(args []string) error {
@@ -304,10 +511,10 @@ func rendererExit(err error) error {
 
 func (c *cli) lsp(args []string) error {
 	if len(args) == 0 {
-		return c.usageError("lsp needs a command: ensure, stop, status, install, ls")
+		return c.usageError("lsp needs a command: ensure, connect, stop, status, serve, install, ls, remote")
 	}
 	switch args[0] {
-	case "ensure", "stop", "status":
+	case "ensure", "connect", "stop", "status", "serve":
 		if len(args) > 1 {
 			return c.usageError("lsp " + args[0] + " takes no arguments")
 		}
@@ -318,10 +525,61 @@ func (c *cli) lsp(args []string) error {
 		}
 		return err
 	case "install":
-		if len(args) < 2 {
+		fs := c.flags("lsp install")
+		on := fs.String("on", "", "install them on this machine (hc machine ls), for the release in use here")
+		source := fs.String("source", "", "the folder or https URL to take the archives from (default: where the release came from)")
+		missing := fs.Bool("missing", false, "print the archives the install would bring as JSON, and install nothing")
+		if err := c.parse(fs, args[1:]); err != nil {
+			return err
+		}
+		names := fs.Args()
+		for _, n := range names {
+			if strings.HasPrefix(n, "-") {
+				return c.usageError("lsp install takes its flags before the package names: " + n)
+			}
+		}
+		if (*on != "" && (*source != "" || *missing)) || (*missing && *source != "") {
+			return c.usageError("lsp install takes one of -on, -source and -missing")
+		}
+		if len(names) == 0 {
 			return c.usageError("name the packages to install (herdr-tools lsp ls)")
 		}
-		return install.InstallPackages(c.ctx, c.paths, args[1:], c.stdout)
+		switch {
+		case *on != "":
+			st, err := install.ReadState(c.paths)
+			if err != nil {
+				return err
+			}
+			return install.InstallPackagesOn(c.ctx, runCmd, install.HC, c.paths, st, *on, names, c.stdout)
+		case *missing:
+			files, err := install.MissingPackages(c.paths, names)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(c.stdout).Encode(files)
+		}
+		return install.InstallPackages(c.ctx, c.paths, names, *source, c.stdout)
+	case "remote":
+		fs := c.flags("lsp remote")
+		on := fs.String("on", "", "the machine (hc machine ls) whose language servers to reach")
+		if err := c.parse(fs, args[1:]); err != nil {
+			return err
+		}
+		if *on == "" || fs.NArg() > 0 {
+			return c.usageError("lsp remote takes -on MACHINE")
+		}
+		st, err := install.ReadState(c.paths)
+		if err != nil {
+			return err
+		}
+		if st.Version == "" {
+			return errors.New("install herdr-tools here first")
+		}
+		info, err := install.RemoteLSP(c.ctx, runCmd, install.ProbeID, c.paths, install.HCSockets(c.paths.Home), st.Version, *on)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(c.stdout).Encode(info)
 	case "ls":
 		pkgs, err := install.ListPackages(c.paths)
 		if err != nil {

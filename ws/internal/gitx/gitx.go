@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"herdr-tools/ws/internal/gitssh"
 )
 
 // Error is a git invocation that failed.
@@ -147,7 +149,7 @@ func trimPartialRune(b []byte) []byte {
 func command(ctx context.Context, dir string, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(append(os.Environ(), "LC_ALL=C", "GIT_TERMINAL_PROMPT=0"), gitssh.Env()...)
 	return cmd
 }
 

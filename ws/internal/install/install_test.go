@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -50,7 +49,7 @@ func release(t *testing.T, version string, withGit bool) string {
 		LSP: LSPIndex{Node: "node", Packages: map[string]Package{"node": {ID: "node-1", File: "node.tar.gz"}}}}
 	data, _ := json.Marshal(rel)
 	write(t, filepath.Join(dir, "release.json"), string(data), 0o644)
-	clis := []string{"ws", "herdr-agents", "herdr-tools", "rg"}
+	clis := strings.Fields(releaseCLIs)
 	if withGit {
 		clis = append(clis, "git")
 	}
@@ -296,7 +295,7 @@ func TestLSPPackagesInstallFromTheSourceAndAreChecked(t *testing.T) {
 	if err := Install(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	if err := InstallPackages(context.Background(), p, []string{"srv"}, io.Discard); err != nil {
+	if err := InstallPackages(context.Background(), p, []string{"srv"}, "", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if target, err := os.Readlink(filepath.Join(p.LSP(), "srv-2", "bin", "srv")); err != nil || target != "../srv" {
@@ -305,10 +304,10 @@ func TestLSPPackagesInstallFromTheSourceAndAreChecked(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(p.LSP(), "node-1", "bin", "node")); err != nil {
 		t.Fatal("node must come with the first package")
 	}
-	if err := InstallPackages(context.Background(), p, []string{"bad"}, io.Discard); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+	if err := InstallPackages(context.Background(), p, []string{"bad"}, "", io.Discard); err == nil || !strings.Contains(err.Error(), "SHA-256") {
 		t.Fatalf("a wrong checksum must be refused: %v", err)
 	}
-	if err := InstallPackages(context.Background(), p, []string{"nope"}, io.Discard); err == nil {
+	if err := InstallPackages(context.Background(), p, []string{"nope"}, "", io.Discard); err == nil {
 		t.Fatal("an unknown package must be refused")
 	}
 	pkgs, err := ListPackages(p)
@@ -360,47 +359,15 @@ func TestPlatformNames(t *testing.T) {
 	}
 }
 
-func TestInstallOnSendsTheArchiveFromTheSourceInChunksAndChecksIt(t *testing.T) {
-	p := testPaths(t)
-	dist := t.TempDir()
-	name := ArchiveName("1.0.0", "linux", "amd64")
-	payload := bytes.Repeat([]byte("x"), chunk+10)
-	write(t, filepath.Join(dist, name), string(payload), 0o644)
-	sum, _ := fileSHA256(filepath.Join(dist, name))
-	rel := release(t, "1.0.0", false)
-	write(t, filepath.Join(rel, SumsFile), fmt.Sprintf("%s  %s\n", sum, name), 0o644)
-	if err := Install(context.Background(), opts(p, rel)); err != nil {
-		t.Fatal(err)
-	}
-	var sent []int
-	var last []string
-	run := func(_ context.Context, machine string, stdin io.Reader, argv ...string) (string, error) {
-		if machine != "vps" {
-			t.Fatalf("machine %q", machine)
-		}
-		if argv[0] == "uname" {
-			return "Linux x86_64\n", nil
-		}
-		if stdin != nil {
-			b, _ := io.ReadAll(stdin)
-			sent = append(sent, len(b))
-		}
-		last = argv
-		return "", nil
-	}
-	st := State{Version: "1.0.0", Source: dist}
-	if err := InstallOn(context.Background(), run, "vps", p, st, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if len(sent) != 2 || sent[0] != chunk || sent[1] != 10 {
-		t.Fatalf("chunks: %v", sent)
-	}
-	if got := strings.Join(last[len(last)-4:], " "); got != name+" "+sum+" herdr-tools-1.0.0-linux-amd64 " {
-		t.Fatalf("install script args: %q (a folder source stays here)", got)
-	}
-	write(t, filepath.Join(dist, name), "changed", 0o644)
-	if err := InstallOn(context.Background(), run, "vps", p, st, io.Discard); err == nil || !strings.Contains(err.Error(), "does not match") {
+func TestInstallOnSendsNoArchiveThatDoesNotMatchSHA256SUMS(t *testing.T) {
+	p, st, name, _ := installedHere(t)
+	write(t, filepath.Join(st.Source, name), "changed", 0o644)
+	m := &machineFake{fail: -1}
+	if err := InstallOn(context.Background(), m.run, "vps", p, st, io.Discard); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("an archive that does not match SHA256SUMS must not be sent: %v", err)
+	}
+	if m.dirs != 0 || len(m.chunks) != 0 {
+		t.Fatalf("nothing is sent: %+v", m)
 	}
 }
 

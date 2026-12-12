@@ -67,7 +67,8 @@ PATH пользователя не нужен: npm-серверы запуска
 - `herdr-tools lsp stop` — останавливает демон и его серверы. Установка релиза делает это сама.
 
 CLI говорит с демоном по HTTP на том же порту, с тем же токеном: `GET /health`, `GET /status`,
-`POST /shutdown`.
+`POST /shutdown`. `GET /id` не требует токена и отвечает `{id}` — первые 16 hex-знаков SHA-256 токена:
+по нему `herdr-tools lsp remote` узнаёт, какое ssh-соединение ведёт к демону, не отправляя токен.
 
 Make: `make lint`, `make test` (`npm ci` при необходимости; тест с настоящим TS 7 берёт его из devDependencies).
 
@@ -84,5 +85,5 @@ Make: `make lint`, `make test` (`npm ci` при необходимости; те
 
 ## Состояние и логи
 
-- `$XDG_STATE_HOME/herdr-tools/lspd.json` (по умолчанию `~/.local/state/herdr-tools/`) — `{port, token, pid}`.
-- `lspd.log` там же: демон и stderr серверов. Больше 5 МБ — уходит в `lspd.log.1`.
+- `$XDG_STATE_HOME/herdr-tools/lspd-<версия>.json` (по умолчанию `~/.local/state/herdr-tools/`) — `{port, token, pid}`: herdr-tools называет файлы по релизу (`HERDR_TOOLS_LSPD_NAME`), поэтому у каждого релиза свой демон; без переменной — `lspd.json`.
+- `lspd-<версия>.log` там же: демон и stderr серверов. Больше 5 МБ — уходит в `….log.1`.

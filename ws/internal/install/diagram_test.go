@@ -39,7 +39,7 @@ func diagramRelease(t *testing.T, script string) Paths {
 
 func TestAStandalonePackageInstallsWithoutTheNodeRuntime(t *testing.T) {
 	p := diagramRelease(t, "#!/bin/sh\n")
-	if err := InstallPackages(context.Background(), p, []string{"merman"}, io.Discard); err != nil {
+	if err := InstallPackages(context.Background(), p, []string{"merman"}, "", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(p.LSP(), "merman-1", "merman-cli")); err != nil {
@@ -53,7 +53,7 @@ func TestAStandalonePackageInstallsWithoutTheNodeRuntime(t *testing.T) {
 func TestADiagramRendersThroughTheRendererWithTheSourceOnStdin(t *testing.T) {
 	// The fake renderer prints an SVG tag, its arguments, then the source it read.
 	p := diagramRelease(t, "#!/bin/sh\necho '<svg>'\necho \"$@\"\ncat\n")
-	if err := InstallPackages(context.Background(), p, []string{"merman"}, io.Discard); err != nil {
+	if err := InstallPackages(context.Background(), p, []string{"merman"}, "", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	svg, err := RenderDiagram(context.Background(), p, "flowchart LR\n  A-->B\n", "dark", ForHerdr, io.Discard)
@@ -73,14 +73,14 @@ func TestADiagramRendersThroughTheRendererWithTheSourceOnStdin(t *testing.T) {
 
 func TestOutputWithoutAnSVGIsAnErrorAndABrowserGetsAPage(t *testing.T) {
 	empty := diagramRelease(t, "#!/bin/sh\ncat >/dev/null\n")
-	if err := InstallPackages(context.Background(), empty, []string{"merman"}, io.Discard); err != nil {
+	if err := InstallPackages(context.Background(), empty, []string{"merman"}, "", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := RenderDiagram(context.Background(), empty, "graph TD", "dark", ForHerdr, io.Discard); err == nil || !strings.Contains(err.Error(), "no SVG") {
 		t.Fatalf("empty output must be refused: %v", err)
 	}
 	svg := diagramRelease(t, "#!/bin/sh\ncat >/dev/null\necho '<svg><text>Клиент</text></svg>'\n")
-	if err := InstallPackages(context.Background(), svg, []string{"merman"}, io.Discard); err != nil {
+	if err := InstallPackages(context.Background(), svg, []string{"merman"}, "", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	page, err := RenderDiagram(context.Background(), svg, "graph TD", "dark", ForBrowser, io.Discard)
@@ -127,7 +127,7 @@ func TestADiagramIsWrittenWholeAtAnAbsolutePathWhateverItsSize(t *testing.T) {
 
 func TestADiagramTheRendererRefusesFailsWithItsExitCodeAndMessage(t *testing.T) {
 	p := diagramRelease(t, "#!/bin/sh\necho 'Diagram parse error' >&2\nexit 1\n")
-	if err := InstallPackages(context.Background(), p, []string{"merman"}, io.Discard); err != nil {
+	if err := InstallPackages(context.Background(), p, []string{"merman"}, "", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	var stderr strings.Builder
@@ -211,7 +211,7 @@ func TestARegionIsRenderedFromTheTextSVGToAPNG(t *testing.T) {
 	// The fake renderer: Mermaid in, a raster SVG out; an SVG in (--input-kind), the PNG header and its root out.
 	script := "#!/bin/sh\ncase \"$*\" in *--input-kind*) printf '\\211PNG'; grep -o '<svg[^>]*>' ;; *) cat >/dev/null; echo '<svg width=\"100%\" viewBox=\"0 0 400 200\"><text>A</text></svg>' ;; esac\n"
 	p := diagramRelease(t, script)
-	if err := InstallPackages(context.Background(), p, []string{"merman"}, io.Discard); err != nil {
+	if err := InstallPackages(context.Background(), p, []string{"merman"}, "", io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	png, whole, err := RenderRegion(context.Background(), p, "graph TD", "dark", Region{Box: Box{100, 50, 200, 100}, Width: 800, Height: 400}, io.Discard)

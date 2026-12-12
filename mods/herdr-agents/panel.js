@@ -9,9 +9,9 @@ import * as fs from "fs/promises";
 import { agents, appHome, layout, nextCommand, openOverlay, run, shared, window } from "herdr";
 import { ActivityLog, expired, serial } from "./activity.js";
 import { settingsDialog } from "./catalog.js";
-import { fetchLimits } from "./cli.js";
+import { fetchLimits, fetchMachineLimits, reachable } from "./cli.js";
 import { openActivity } from "./nav.js";
-import { FOUND, LIMITS, SETTINGS, byGroup, enabledProviders, hasPlanLimits, percent, problem, railLevel, railText, resetAt, sidebarWindows, usageSettings } from "./usage.js";
+import { FOUND, LIMITS, MACHINE_LIMITS, SETTINGS, byGroup, enabledProviders, hasPlanLimits, machineExtras, machineProviders, MACHINE_STALE_INTERVALS, percent, shownHere, problem, railLevel, railText, resetAt, sidebarWindows, usageSettings } from "./usage.js";
 import { levelColor, meter, programIcon, windowLine } from "./widgets.js";
 
 export const LOG_DIR = () => `${appHome()}/data/herdr-agents/activity`;
@@ -76,7 +76,10 @@ export class UsagePanel {
     // default, longer after a refusal, kept across restarts), and only while
     // the window shows. fetchLimits does nothing when none is due.
     const tick = (cx) => {
-      if (window()?.visible) cx.spawn(async () => fetchLimits());
+      if (window()?.visible) {
+        cx.spawn(async () => fetchLimits());
+        cx.spawn(async () => fetchMachineLimits());
+      }
     };
     tick(cx);
     cx.timer.every(15_000, (cx) => tick(cx));
@@ -106,9 +109,19 @@ export class UsagePanel {
     const found = /** @type {any} */ (shared(FOUND));
     const settings = usageSettings(shared(SETTINGS), found);
     const limits = /** @type {any} */ (shared(LIMITS));
-    const shown = enabledProviders(settings)
-      .map((key) => ({ provider: found.providers.find((p) => p.key === key), report: limits?.reports?.find((r) => r.provider === key) }))
-      .filter(({ report }) => hasPlanLimits(report));
+    // Another machine's account shows once, named with its machine (machineExtras).
+    const shownThere = found ? machineExtras(limits?.reports, /** @type {any} */ (shared(MACHINE_LIMITS)) ?? {}, reachable(), machineProviders(shared(SETTINGS), found),
+      Date.now() - MACHINE_STALE_INTERVALS * settings.interval * 60_000) : [];
+    const elsewhere = shownThere.map(({ report }) => report.provider);
+    const local = enabledProviders(settings)
+      .map((key) => ({ provider: found?.providers.find((p) => p.key === key), report: limits?.reports?.find((r) => r.provider === key) }))
+      .filter(({ report }) => shownHere(report, elsewhere));
+    const extras = shownThere
+      .map(({ machine, report }) => {
+        const p = found.providers.find((x) => x.key === report.provider) ?? { key: report.provider, name: report.provider };
+        return { provider: { ...p, key: `${p.key}@${machine}`, name: `${p.name} · ${machine}` }, report };
+      });
+    const shown = [...local, ...extras];
     const narrow = (findNode(layout(), "sidebar")?.size?.px ?? 268) < 160;
     const now = Date.now();
     const rows = narrow ? this.railRows(t, shown) : !found ? [this.noteRow(t, "Looking for agents…")]

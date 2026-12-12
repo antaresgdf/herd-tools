@@ -13,7 +13,8 @@ The mod used to be called `multirepo`: if a `multirepo` folder is left in `~/.co
 - **Repos button** in the tab row, next to Files and Changes. Shows and hides the Repos panel.
   Herdr remembers the open panel for each space, as it does for Files and Changes.
 - **Repos panel** in the panel stack on the right. Shows `ws status` of the project or task of the focused
-  terminal. Labels: `no commits` — the repository has no commits yet; this is a state, not an error (tasks wait
+  terminal. In a space on another machine every read and action of the panel and of its diff tabs runs `ws` on
+  that machine, and the header names it. Labels: `no commits` — the repository has no commits yet; this is a state, not an error (tasks wait
   for the first one: commit on the repository screen or "Empty first commit" in Repositories…); `local` — no
   origin (fetch, pull and push skip it; add one on the Branches tab); `no base` — no base (for example,
   `origin/HEAD` is not set). Refreshes every 10 seconds while shown. Buttons History, Fetch, Pull, Push; in the
@@ -60,7 +61,10 @@ The mod used to be called `multirepo`: if a `multirepo` folder is left in `~/.co
   the task's space opens, with the agent in its first tab, as in Orca and Conductor. A failed `setup` keeps the
   worktree: the space opens and the dialog shows the error.
 - **New space dialog** (`space.js`): **+** in Spaces and "ws: New space…". The folder field holds the current
-  space's folder (Enter accepts it); Browse… opens the system folder picker (this computer only).
+  space's folder (Enter accepts it). When Herdr reaches other machines, a row of machines picks where the space
+  goes; another machine's folder starts at its home. Browse… opens the system folder picker here, and on another
+  machine lists its folders below the field (`herdr-tools fs ls`, git checkouts and ws projects marked): a click
+  goes into a folder. "Open without ws" makes another machine's folder absolute there first.
   `ws init -dry-run` looks at the folder, and the next step depends on what is in it:
   - a git clone (the top of a main checkout, not a linked worktree and not a submodule) — the "monorepo
     project" step: `setup` (proposed from the lock file) and the git-ignored `.env` files the worktrees get

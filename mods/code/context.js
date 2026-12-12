@@ -5,7 +5,7 @@
 // Every open file is a Herdr tab with one mod pane (props.view "editor"),
 // as files are tabs in VS Code; FILES lists them by pane. A preview tab
 // (opened by a single click) is replaced by the next preview, as in VS Code.
-import { spaces, panes, focused, shared, setShared, run } from "herdr";
+import { spaces, panes, focused, shared, setShared, run, notify } from "herdr";
 import { workspaceRoot } from "./io.js";
 import * as nav from "./lib/history.js";
 import * as requests from "./lib/requests.js";
@@ -14,7 +14,7 @@ import { BLOCKS, MODS } from "./contracts.js";
 export const FILES = "code.files"; // {pane: {path, machine, space, tab, preview, dirty}}
 export const REQUESTS = "code.requests"; // queue (lib/requests.js) of {pane | path, line?, column? (1-based), index?, pin?, edits?, save?}
 export const PANEL = "code.panel"; // {tab, query?, locations?, stamp}: what the panel shows next
-export const RECENT = "code.recent"; // {root: [paths]}, most recent first
+export const RECENT = "code.recent"; // {recentKey(machine, root): [paths]}, most recent first
 export const NAV = "code.nav"; // {space: {back, forward}}: Go Back / Go Forward places
 export const EDITS = "code.edits"; // {space: [places]}: where text was changed, most recent last
 
@@ -74,10 +74,16 @@ export function activeFile(spaceId) {
 
 // openFile shows a file in its own tab of the space: the tab it already
 // has, else a new one; a preview replaces the space's clean preview tab.
-// The file's pane gets the keyboard.
+// The file's pane gets the keyboard. A space that was closed gives way to the
+// shown one, but not to one on another machine: there the same path is another file.
 export function openFile({ space: spaceId, root, machine = null, path, line = null, column = null, preview = false }) {
   const space = spaceOf(spaceId);
   if (!space) return;
+  if ((space.machine ?? null) !== machine) {
+    const where = machine ?? "this computer";
+    notify({ title: `Cannot open ${path.slice(path.lastIndexOf("/") + 1)}`, body: `It is on ${where}, and its space is closed: open a space on ${where} first.`, level: "info" });
+    return;
+  }
   const files = liveFiles(space.id);
   const open = files.find((f) => f.path === path && (f.machine ?? null) === machine);
   if (open) {
@@ -136,10 +142,18 @@ export function unregisterFile(pane) {
   setShared(FILES, files);
 }
 
-export function rememberRecent(root, rel) {
+// recentKey names a workspace's place in RECENT and caches: one root on two machines is two places.
+/** @param {string | null} machine @param {string} root */
+export function recentKey(machine, root) {
+  return machine ? `${machine}:${root}` : root;
+}
+
+/** @param {string | null} machine @param {string} root @param {string} rel */
+export function rememberRecent(machine, root, rel) {
+  const key = recentKey(machine, root);
   const all = /** @type {any} */ (shared(RECENT) ?? {});
-  const list = [rel, ...(all[root] ?? []).filter((p) => p !== rel)].slice(0, 50);
-  setShared(RECENT, { ...all, [root]: list });
+  const list = [rel, ...(all[key] ?? []).filter((p) => p !== rel)].slice(0, 50);
+  setShared(RECENT, { ...all, [key]: list });
 }
 
 // showPanel shows the editor's panel with one of its tabs ("files",

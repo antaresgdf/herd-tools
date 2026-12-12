@@ -57,14 +57,25 @@ export function activityTab(space, panes) {
 
 // taskAgents are the agents a new task can start in its space: installed, not
 // turned off, the default first. selected is the default agent when it is
-// among them, else null: a plain terminal.
+// among them, else null: a plain terminal; missing then names that default.
 export function taskAgents(list, disabled, preferred) {
   const agents = visibleAgents(list, disabled, preferred).filter((a) => a.installed);
-  return { agents, selected: preferred && agents.some((a) => a.key === preferred) ? preferred : null };
+  const selected = preferred && agents.some((a) => a.key === preferred) ? preferred : null;
+  return { agents, selected, missing: preferred && !selected ? preferred : null };
 }
 
 // settingsDialog is the Agents settings dialog, at tab ("agents", "skills", "usage").
 /** @returns {import("herdr").OverlaySpec} */
 export function settingsDialog(tab) {
   return { mod: MODS.agents, kind: "dialog", width: 640, height: 560, props: { view: "settings", ...(tab ? { tab } : {}) } };
+}
+
+// machineChoices are the machines a picker offers: this computer (null), the
+// machines whose layout Herdr has (machines()), and the one picked even when
+// it went away, so the picker still shows what it looks at.
+/** @param {{ name: string | null, layout: string }[]} list @param {string | null} picked */
+export function machineChoices(list, picked) {
+  const names = list.filter((m) => m.name && (m.layout !== "unavailable" || m.name === picked)).map((m) => /** @type {string} */ (m.name));
+  if (picked && !names.includes(picked)) names.push(picked);
+  return [null, ...names];
 }

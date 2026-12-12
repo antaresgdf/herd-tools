@@ -65,7 +65,8 @@ mod offers to install it (`herdr-tools lsp install <package>`) and sends `rescan
 - `herdr-tools lsp stop` — stops the daemon and its servers. Installing a release does this itself.
 
 The CLI talks to the daemon over HTTP on the same port with the same token: `GET /health`, `GET /status`,
-`POST /shutdown`.
+`POST /shutdown`. `GET /id` needs no token and answers `{id}`, the first 16 hex digits of the token's SHA-256:
+`herdr-tools lsp remote` tells by it which ssh connection reaches the daemon without sending the token.
 
 Make: `make lint`, `make test` (`npm ci` when needed; the test with the real TS 7 takes it from devDependencies).
 
@@ -82,5 +83,5 @@ Make: `make lint`, `make test` (`npm ci` when needed; the test with the real TS 
 
 ## State and logs
 
-- `$XDG_STATE_HOME/herdr-tools/lspd.json` (by default `~/.local/state/herdr-tools/`) — `{port, token, pid}`.
-- `lspd.log` in the same folder: the daemon and the servers' stderr. Over 5 MB it moves to `lspd.log.1`.
+- `$XDG_STATE_HOME/herdr-tools/lspd-<version>.json` (by default `~/.local/state/herdr-tools/`) — `{port, token, pid}`: herdr-tools names the files after the release (`HERDR_TOOLS_LSPD_NAME`), so each release keeps its own daemon; without it, `lspd.json`.
+- `lspd-<version>.log` in the same folder: the daemon and the servers' stderr. Over 5 MB it moves to `….log.1`.

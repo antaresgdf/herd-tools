@@ -10,12 +10,17 @@
 //
 // props: machine (null: this computer), dir (the folder to start from),
 // create (false: only make the folder a project, for a space already there).
+// A new space can go to another machine Herdr reaches; there Browse… lists
+// that machine's folders (herdr-tools fs ls), as the system's picker cannot.
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, pickFolder, home, spaces, setShared } from "herdr";
-import { ws, json, failure, base, words, unwords } from "./ws.js";
-import { button, checkbox, spinner, note, field } from "./ui.js";
+import { run, props, closeOverlay, openOverlay, theme, pickFolder, home, spaces, setShared, machines } from "herdr";
+import { ws, json, failure, failureOn, base, words, unwords, explain } from "./ws.js";
+import { tool } from "./env.js";
+import { execOn } from "./machines.js";
+import { button, checkbox, spinner, note, field, tabs } from "./ui.js";
 import { spaceDialog } from "./dialogs.js";
+import { machineChoices } from "./catalog.js";
 import { KEYS } from "./contracts.js";
 
 // Shared: a project's composition changed; the sidebar reads where spaces are again.
@@ -63,6 +68,51 @@ export class NewSpace {
     this.folder.on("change", (_e, cx) => cx.notify());
     this.folder.on("submit", (_e, cx) => this.next(cx));
     this.folder.focus();
+    this.listing = null; // another machine's folders under Browse…: herdr-tools fs ls
+    this.listingSeq = 0;
+    this.listingBusy = false;
+  }
+
+  // reachable are the machines a new space can go to: this computer, and those whose layout Herdr has.
+  reachable() {
+    return machineChoices(machines(), this.machine);
+  }
+
+  // pick moves the new space to another machine: its folders differ, so the folder starts at its home.
+  pick(machine, cx) {
+    if (machine === this.machine || this.busy) return;
+    this.machine = machine;
+    this.folder.set_value("~");
+    this.listing = null;
+    this.listingSeq++; // a listing of the machine left behind does not land
+    this.listingBusy = false;
+    this.error = null;
+    this.unstarted = false;
+    cx.notify();
+  }
+
+  // list shows dir's folders on this.machine.
+  list(dir, cx) {
+    const seq = ++this.listingSeq, on = this.machine, typed = this.folder.value();
+    this.error = null;
+    this.listingBusy = true;
+    cx.spawn(async (cx) => {
+      // Only the newest listing of the machine still picked lands.
+      const current = () => seq === this.listingSeq && on === this.machine;
+      try {
+        const r = await tool("herdr-tools", ["fs", "ls", "--", dir || "~"], { on });
+        if (!current()) return;
+        if (r.code !== 0) throw new Error(failure(r).replace(/^herdr-tools: /, ""));
+        this.listing = JSON.parse(r.stdout);
+        // A path typed while the listing came (the first one may install herdr-tools there) stays.
+        if (this.folder.value() === typed) this.folder.set_value(this.listing.dir);
+      } catch (e) {
+        if (!current()) return;
+        this.error = explain(e.message, on);
+      }
+      this.listingBusy = false;
+      cx.notify();
+    });
   }
 
   close() {
@@ -78,9 +128,39 @@ export class NewSpace {
   }
 
   async browse(cx) {
+    if (this.machine) {
+      this.list(this.folder.value().trim(), cx);
+      return;
+    }
     const dir = await pickFolder({ prompt: "Choose" });
     if (dir) this.folder.set_value(dir);
     cx.notify();
+  }
+
+  // openPlain opens the folder as a space without ws; another machine's folder
+  // is made absolute there first, as a space's folder must be.
+  openPlain(cx) {
+    const dir = this.path();
+    if (!this.machine) {
+      this.open(dir);
+      return;
+    }
+    const on = this.machine;
+    this.busy = `Looking at ${dir} on ${on}…`;
+    this.error = null;
+    cx.spawn(async (cx) => {
+      try {
+        // CDPATH would make cd print the folder too.
+        const r = await execOn("sh", ["-c", 'CDPATH= cd -- "$1" && pwd -P', "herdr-space", dir], { on });
+        if (r.code !== 0) throw new Error(r.stderr.trim() || `${dir} is not a folder`);
+        this.busy = null;
+        this.open(r.stdout.trim());
+      } catch (e) {
+        this.busy = null;
+        this.error = explain(e.message, on);
+      }
+      cx.notify();
+    });
   }
 
   next(cx) {
@@ -94,10 +174,10 @@ export class NewSpace {
       try {
         const r = await ws(dir, ["init", "-dry-run", "-json"], { on: this.machine });
         const out = r.code === 0 ? json(r) : null;
-        if (out === null) this.error = failure(r);
+        if (out === null) this.error = failureOn(r, this.machine);
         else this.scanned(out);
       } catch (e) {
-        this.error = e.message;
+        this.error = explain(e.message, this.machine);
         this.unstarted = true;
       }
       this.busy = null;
@@ -182,14 +262,14 @@ export class NewSpace {
         const args = fresh ? this.createArgs() : ["init", "-json", "-config", JSON.stringify(this.config())];
         const r = await ws(dir, args, { on: this.machine, ...(fresh ? { timeout: CLONE_TIMEOUT } : {}) });
         if (r.code !== 0) {
-          this.error = failure(r);
+          this.error = failureOn(r, this.machine);
         } else {
           setShared(COMPOSE_CHANGED, Date.now());
           if (this.create) this.open(dir);
           else this.close();
         }
       } catch (e) {
-        this.error = e.message;
+        this.error = explain(e.message, this.machine);
       }
       this.busy = null;
       cx.notify();
@@ -230,20 +310,37 @@ export class NewSpace {
   }
 
   folderStep(t) {
+    const places = this.create ? this.reachable() : [];
     return v_flex().flex_1().min_h(0).gap(8)
+      .when(places.length > 1, (el) => el.child(tabs(t, "ws-space-machine", places.map((m) => ({ id: m ?? "", label: m ?? "This computer" })),
+        this.machine ?? "", (id, cx) => this.pick(id || null, cx))))
       .child(note(t, "Folder", t.dim))
       .child(Input.new(this.folder).h(36).px(10).rounded(9).border_1().border_color(t.accent)
         .bg(t.background).text_size(12.8).text_color(t.foreground))
-      .child(note(t, "A folder that is no ws project yet gets one more step: a git checkout becomes a monorepo project, a folder of git clones a multi-repo one, any other folder a new project.", t.dim));
+      .child(note(t, "A folder that is no ws project yet gets one more step: a git checkout becomes a monorepo project, a folder of git clones a multi-repo one, any other folder a new project.", t.dim))
+      .when(Boolean(this.machine && this.listing), (el) => el.child(this.listingView(t)));
+  }
+
+  // listingView is another machine's folder under Browse…: a click goes into a folder.
+  listingView(t) {
+    const l = this.listing;
+    const row = (id, label, detail, dir) => h_flex().id(id).h(26).px(8).gap(8).items_center().rounded(6).cursor_pointer()
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.list(dir, cx))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(label))
+      .when(Boolean(detail), (el) => el.child(div().text_size(11).text_color(t.dim).child(detail)));
+    return v_flex().id("ws-space-listing").flex_1().min_h(0).overflow_y_scroll().gap(1)
+      .when(Boolean(l.parent), (el) => el.child(row("ws-space-up", "..", null, l.parent)))
+      .children(l.folders.map((f) => row(`ws-space-dir-${f.name}`, f.name, f.ws ? "ws project" : f.git ? "git" : null, `${l.dir.replace(/\/$/, "")}/${f.name}`)))
+      .when(l.limited, (el) => el.child(note(t, "More folders than shown: type the path.", t.dim)));
   }
 
   folderButtons(t) {
     const busy = Boolean(this.busy);
     return h_flex().gap(8).items_center()
-      .when(!this.machine, (el) => el.child(button(t, "ws-space-browse", "Browse…", (_e, cx) => { cx.spawn((cx) => this.browse(cx)); }, { disabled: busy })))
+      .child(button(t, "ws-space-browse", "Browse…", (_e, cx) => { cx.spawn((cx) => this.browse(cx)); }, { disabled: busy || Boolean(this.listingBusy) }))
       .child(div().flex_1())
       .child(button(t, "ws-space-cancel", "Cancel", () => this.close()))
-      .when(this.unstarted && this.create, (el) => el.child(button(t, "ws-space-plain", "Open without ws", () => this.open(this.path()), { disabled: busy })))
+      .when(this.unstarted && this.create, (el) => el.child(button(t, "ws-space-plain", "Open without ws", (_e, cx) => this.openPlain(cx), { disabled: busy })))
       .child(button(t, "ws-space-next", this.create ? "Open" : "Next", (_e, cx) => this.next(cx), { kind: "primary", disabled: busy || !this.path() }));
   }
 

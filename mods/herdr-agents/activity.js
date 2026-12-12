@@ -13,6 +13,30 @@ export function dayKey(ms) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+// machineOf is the machine an agent runs on, from its address ("vps/t7"); null here.
+export function machineOf(address) {
+  const i = (address ?? "").indexOf("/");
+  return i > 0 ? address.slice(0, i) : null;
+}
+
+// placeName names an agent's space with its machine when it is not this computer.
+export function placeName(space, address) {
+  const machine = machineOf(address);
+  return machine ? `${space ?? "?"} · ${machine}` : (space ?? "?");
+}
+
+// bySpace groups agents by their space and machine: spaces of one name on two
+// machines are two groups. [[label, agents]] in first-seen order.
+export function bySpace(agents) {
+  const groups = new Map();
+  for (const a of agents) {
+    const key = JSON.stringify([machineOf(a.address), a.space_name]);
+    if (!groups.has(key)) groups.set(key, [placeName(a.space_name, a.address), []]);
+    groups.get(key)[1].push(a);
+  }
+  return [...groups.values()];
+}
+
 // snapshot is what the recorder remembers of an agent.
 const snapshot = (a) => ({
   status: a.status,

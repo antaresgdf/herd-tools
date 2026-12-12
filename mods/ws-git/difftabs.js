@@ -3,13 +3,20 @@
 // next diff replaces what it shows, and a diff already shown is only selected.
 // No herdr import: node tests load this file.
 //
-// A diff names what it shows: {dir, repo, path, staged} for an uncommitted
-// change (staged or not), {dir, repo, path, hash} for a file of a commit.
-// dir is the task or project root ws runs in.
+// A diff names what it shows: {machine, dir, repo, path, staged} for an
+// uncommitted change (staged or not), {machine, dir, repo, path, hash} for a
+// file of a commit. dir is the task or project root ws runs in, on machine
+// (null: this computer).
 
-// diffKey tells two diffs apart.
+// diffKey tells two diffs apart. A diff of a tab from before diffs named
+// their machine has none (undefined): false keeps it apart from a diff here (null).
 export function diffKey(d) {
-  return JSON.stringify([d.dir, d.repo, d.path, d.hash ?? (d.staged ? "staged" : "unstaged")]);
+  return JSON.stringify([d.machine === undefined ? false : d.machine, d.dir, d.repo, d.path, d.hash ?? (d.staged ? "staged" : "unstaged")]);
+}
+
+// sameRoot says whether a change of dir on machine touches diff d.
+export function sameRoot(d, machine, dir) {
+  return d.machine === machine && d.dir === dir;
 }
 
 // diffArgs is the ws command that reads the diff.

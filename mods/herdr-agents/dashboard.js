@@ -4,12 +4,12 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import * as fs from "fs/promises";
 import { agents, openOverlay, run, shared, window } from "herdr";
-import { STATUSES, dayKey, durations, parseLog, span } from "./activity.js";
+import { STATUSES, bySpace, dayKey, durations, parseLog, placeName, span } from "./activity.js";
 import { settingsDialog } from "./catalog.js";
-import { cli, fetchLimits } from "./cli.js";
+import { cli, fetchLimits, fetchMachineLimits, reachable } from "./cli.js";
 import { LOG_DIR } from "./panel.js";
-import { compact, money, summarize, tokensOf } from "./stats.js";
-import { FOUND, LIMITS, hasPlanLimits, problem, seriesSlot } from "./usage.js";
+import { compact, money, summarize, tokensOf, withMachines } from "./stats.js";
+import { FOUND, LIMITS, MACHINE_LIMITS, MACHINE_STALE_INTERVALS, SETTINGS, hasPlanLimits, machineExtras, machineProviders, problem, seriesSlot, shownHere, usageSettings } from "./usage.js";
 import { button, iconButton, note, spinner, tabs } from "./ui.js";
 import { badge, limitWindows, programIcon, section, statusColor } from "./widgets.js";
 
@@ -54,7 +54,13 @@ export class Dashboard {
         this.events = [];
       }
       try {
-        this.tokens = await cli(["tokens", "-days", days], 120_000);
+        // This computer's transcripts, then those of every machine Herdr reaches, read there.
+        const [local, ...others] = await Promise.all([
+          cli(["tokens", "-days", days], { on: null, timeout: 120_000 }),
+          ...reachable().map((machine) => cli(["tokens", "-days", days], { on: machine, timeout: 120_000 })
+            .then((tokens) => ({ machine, tokens }), (e) => ({ machine, error: e.message }))),
+        ]);
+        this.tokens = withMachines(local, others);
       } catch (e) {
         this.tokensError = e.message;
       }
@@ -73,7 +79,7 @@ export class Dashboard {
           .child(div().flex_1())
           .when(this.loading, (el) => el.child(spinner(t)))
           .child(note(t, this.at ? `updated ${new Date(this.at).toLocaleTimeString()}` : ""))
-          .child(iconButton(t, "activity-refresh", "↻", "Refresh", (_e, cx) => { this.reload(cx); cx.spawn(async () => fetchLimits({ force: true })); }))
+          .child(iconButton(t, "activity-refresh", "↻", "Refresh", (_e, cx) => { this.reload(cx); cx.spawn(async () => fetchLimits({ force: true })); cx.spawn(async () => fetchMachineLimits({ force: true })); }))
           .child(iconButton(t, "activity-settings", "mods/workspace-chrome/settings.svg", "Agents settings",
             () => openOverlay(settingsDialog("usage")))))
         .child(this.limits(t, now))
@@ -83,7 +89,14 @@ export class Dashboard {
   }
 
   limits(t, now) {
-    const reports = (/** @type {any} */ (shared(LIMITS))?.reports ?? []).filter(hasPlanLimits);
+    const all = (/** @type {any} */ (shared(LIMITS))?.reports ?? []).filter(hasPlanLimits);
+    // Other machines' accounts, once each, named with their machine.
+    const interval = usageSettings(shared(SETTINGS), shared(FOUND)).interval;
+    const extras = machineExtras(all, /** @type {any} */ (shared(MACHINE_LIMITS)) ?? {}, reachable(), machineProviders(shared(SETTINGS), shared(FOUND)),
+      Date.now() - MACHINE_STALE_INTERVALS * interval * 60_000);
+    const elsewhere = extras.map(({ report }) => report.provider);
+    const local = all.filter((r) => shownHere(r, elsewhere));
+    const reports = [...local.map((r) => ({ ...r, machine: null })), ...extras.map(({ machine, report }) => ({ ...report, machine }))];
     return v_flex().gap(8).child(section(t, "Plan limits"))
       .when(reports.length === 0, (el) => el.child(note(t, "No limits yet. Turn them on in Agents settings → Usage.")))
       .child(h_flex().gap(12).flex_wrap().items_start().children(reports.map((r) => {
@@ -91,7 +104,7 @@ export class Dashboard {
         return v_flex().flex_1().min_w(340).p(12).gap(8).rounded(8).border_1().border_color(t.border)
           .child(h_flex().gap(8).items_center()
             .child(programIcon(t, provider(r.provider), 16))
-            .child(div().font_medium().child(providerName(r.provider)))
+            .child(div().font_medium().child(r.machine ? `${providerName(r.provider)} · ${r.machine}` : providerName(r.provider)))
             .when(Boolean(r.plan), (el) => el.child(badge(t, r.plan, t.muted))))
           .when(Boolean(issue), (el) => el.child(note(t, `${issue}${r.error ? ` — ${r.error}` : ""}`, t.blocked)))
           .when(r.windows.length > 0, (el) => el.child(limitWindows(t, r, now, 180)));
@@ -103,7 +116,7 @@ export class Dashboard {
     const counts = STATUSES.map((s) => /** @type {[string, number]} */ ([s, list.filter((a) => a.status === s).length])).filter(([, n]) => n > 0);
     const groups = /** @type {[string, import("herdr").AgentInfo[]][]} */ (this.groupBy === "status"
       ? STATUSES.map((s) => [s, list.filter((a) => a.status === s)])
-      : [...new Set(list.map((a) => a.space_name))].map((space) => [space, list.filter((a) => a.space_name === space)]));
+      : bySpace(list));
     return v_flex().gap(8)
       .child(section(t, `Agents now · ${list.length}`,
         tabs(t, "activity-group", [{ id: "status", label: "By status" }, { id: "space", label: "By space" }], this.groupBy, (id) => { this.groupBy = id; })))
@@ -115,7 +128,7 @@ export class Dashboard {
           .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => run("agent.focus", { terminal: a.address }))
           .child(div().size(8).flex_none().rounded_full().bg(statusColor(t, a.status)))
           .child(programIcon(t, a.program, 14))
-          .child(div().flex_1().min_w(0).truncate().child(`${a.space_name} › ${a.tab_name}`))
+          .child(div().flex_1().min_w(0).truncate().child(`${placeName(a.space_name, a.address)} › ${a.tab_name}`))
           .child(div().text_size(12).text_color(t.muted).child(a.status === "blocked" ? "needs you" : a.status))
           .child(div().w(60).flex_none().text_right().text_size(12).text_color(t.dim).child(a.since ? span(now - a.since) : ""))))));
   }
@@ -130,7 +143,7 @@ export class Dashboard {
         .child(div().size(8).rounded(2).bg(statusColor(t, s))).child(s))))
       .when(rows.length === 0, (el) => el.child(note(t, "Nothing recorded today yet. The sidebar records status changes while Herdr runs.")))
       .children(rows.map((r) => h_flex().h(26).gap(10).items_center()
-        .child(div().w("30%").min_w(60).max_w(240).flex_none().truncate().text_size(12).child(`${r.space ?? "?"} › ${r.tab ?? r.agent}`))
+        .child(div().w("30%").min_w(60).max_w(240).flex_none().truncate().text_size(12).child(`${placeName(r.space, r.agent)} › ${r.tab ?? r.agent}`))
         .child(h_flex().flex_1().min_w(60).h(10).gap(2)
           .child(h_flex().h_full().w(`${(r.total / longest) * 100}%`).gap(2)
             .children(STATUSES.filter((s) => r.ms[s] > 0).map((s) => div().h_full().w(`${(r.ms[s] / r.total) * 100}%`).min_w(2)
@@ -152,6 +165,7 @@ export class Dashboard {
         .children(providers.map((p) => this.tile(t, providerName(p), s.providers[p], providerColor(t, p)))))
       .child(this.chart(t, s, providers))
       .when(Boolean(this.tokens.pricing_error), (el) => el.child(note(t, `No cost estimate: ${this.tokens.pricing_error}`, t.blocked)))
+      .when(Boolean(this.tokens.machine_errors?.length), (el) => el.child(note(t, `Other machines: ${this.tokens.machine_errors.join("; ")}`, t.blocked)))
       .child(note(t, "Cost is what these tokens would cost at API list prices (LiteLLM's table); plans bill differently. Models without a price count tokens only."))
       .child(h_flex().gap(16).gap_y(18).flex_wrap().items_start()
         .child(this.table(t, "By model", s.models.map((m) => [m.model, providerName(m.provider), m]), "Model"))

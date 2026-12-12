@@ -2,7 +2,7 @@
 // editor tab in VS Code. The pane header shows the file's path (the pane is
 // named after it); below it come the toolbar, the banners, the find bar, the
 // editor or viewer, the symbol description and the status bar. Language
-// features go through the language-server daemon, lspd (this computer only).
+// features go through the language-server daemon, lspd, of the file's machine.
 //
 // Herdr runs tasks spawned from init, render and event handlers, and from
 // long-lived loops: work that starts later (loading, watching) is queued and
@@ -10,9 +10,9 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, InputState, Input, TextView } from "gpui-base";
 import {
-  props, theme, settings, panes, shared, setShared, run, nextCommand, watchFolder, checking, openOverlay, notify,
+  props, theme, settings, panes, spaces, window, shared, setShared, run, nextCommand, watchFolder, checking, openOverlay, notify,
 } from "herdr";
-import { Doc } from "./document.js";
+import { Doc, changeOnDisk } from "./document.js";
 import { MarkdownPreview, widthMode, toggleWidth } from "./preview.js";
 import { LspClient } from "./lsp.js";
 import { Replies } from "./dialogs.js";
@@ -35,7 +35,11 @@ import { MODS } from "./contracts.js";
 
 const LSP_DEBOUNCE = 200;
 const BACKUP_DEBOUNCE = 1000;
+// On another machine a shown file is checked every REMOTE_POLL (a stat, a read
+// only when it changed), a file in a tab behind others every HIDDEN_POLL.
 const REMOTE_POLL = 4000;
+const HIDDEN_POLL = 30000;
+const ROOT_RETRY = 5000; // a file's workspace, asked again while its machine is away or busy
 // The status bar's padding and gap, and a guess at its text's character width (11.5 px text).
 const STATUS_PAD = 12, STATUS_GAP = 14, STATUS_CHAR = 6.5;
 
@@ -52,13 +56,20 @@ const STATUS_PAD = 12, STATUS_GAP = 14, STATUS_CHAR = 6.5;
  * }} OpenDoc
  */
 
+// replacedText says why the editor neither shows nor overwrites what the file became (conflict "replaced").
+function replacedText(now) {
+  const what = { binary: "a binary file", large: "too large for the editor", dir: "a folder", encoded: "not UTF-8 text" }[now] ?? now;
+  return `On disk it is now ${what}. The editor keeps the text it had and does not write over that: copy the text to another file to keep it.`;
+}
+
 export class FileView {
   constructor(cx) {
     const p = props();
     const space = spaceOf(p.space);
     this.path = p.path;
     this.space = space?.id ?? null;
-    this.machine = p.machine ?? space?.machine ?? null;
+    // The file's own machine, null for here: with its space closed, space is the shown one, maybe elsewhere.
+    this.machine = "machine" in p ? p.machine : space?.machine ?? null;
     this.root = p.root ?? null;
     this.preview = Boolean(p.preview) && localStorage.getItem("pinned") !== "true";
     this.handle = cx.focus_handle();
@@ -79,7 +90,8 @@ export class FileView {
       const opener = !r.pane && r.path === this.path && (r.machine ?? null) === this.machine && fresh(r);
       if (!opener) this.handled.add(r.id);
     }
-    this.lsp = this.machine ? null : new LspClient((method, params, cx) => this.onLsp(method, params, cx));
+    // The language servers of the file's machine: here, or there through a forwarded port.
+    this.lsp = new LspClient((method, params, cx) => this.onLsp(method, params, cx), this.machine);
     if (checking()) return;
     // The find bar's fields: Herdr makes text states only in init or in
     // event handlers, and find opens from a key command.
@@ -90,14 +102,38 @@ export class FileView {
     this.findReplace.on("submit", (_e, cx) => this.replaceOne(cx));
     this.lsp?.start(cx);
     this.listen(cx);
-    if (this.machine) cx.timer.every(REMOTE_POLL, (cx) => { this.pollDue = true; cx.notify(); });
-    else this.watchDue = true;
-    if (!this.root && space) {
-      cx.spawn(async (cx) => {
-        this.root = (await workspaceOf(space).catch(() => null))?.root ?? dirname(this.path);
+    if (this.machine) {
+      let last = 0;
+      cx.timer.every(REMOTE_POLL, (cx) => {
+        if (!this.shown() && Date.now() - last < HIDDEN_POLL) return;
+        last = Date.now();
+        this.pollDue = true;
         cx.notify();
       });
     }
+    else this.watchDue = true;
+    if (!this.root && space) this.findRoot(space, cx);
+  }
+
+  // findRoot works out the file's workspace. A machine away or busy is asked
+  // again later instead of taking the file's folder for the workspace; any
+  // other failure leaves the folder.
+  findRoot(space, cx) {
+    cx.spawn(async (cx) => {
+      for (;;) {
+        try {
+          this.root = (await workspaceOf(space))?.root ?? dirname(this.path);
+        } catch (e) {
+          if ((e instanceof io.MachineAway || e instanceof io.MachineBusy) && !this.closed) {
+            await cx.sleep(ROOT_RETRY);
+            continue;
+          }
+          this.root = dirname(this.path);
+        }
+        cx.notify();
+        return;
+      }
+    });
   }
 
   get name() {
@@ -114,6 +150,12 @@ export class FileView {
 
   myTab() {
     return panes().find((p) => p.pane === this.pane)?.tab ?? null;
+  }
+
+  // shown says whether this file's tab is the selected one of the space on screen.
+  shown() {
+    const tab = this.myTab();
+    return Boolean(tab && window()?.visible && spaces().some((s) => s.active && s.tabs?.some((t) => t.id === tab && t.active)));
   }
 
   // --- loading ---
@@ -220,7 +262,7 @@ export class FileView {
     if (!doc.editable) return false;
     try {
       const ok = await doc.save();
-      if (ok && doc.lsp) this.lsp?.save(doc.path, doc.text());
+      if (ok) this.saved();
       if (!ok) await this.resolveConflict(cx);
       cx.notify();
       return ok;
@@ -230,24 +272,50 @@ export class FileView {
     }
   }
 
+  // saved tells the language server what the file holds now, then the text typed while it was written.
+  saved() {
+    const doc = this.doc;
+    if (!doc.lsp) return;
+    this.lsp?.save(doc.path, doc.savedText);
+    if (doc.text() !== doc.savedText) this.lsp?.change(doc.path, doc.text());
+  }
+
   // resolveConflict asks what to do when the file changed on disk since it
   // was read: compare, overwrite it with the editor's text, or take the disk's.
   async resolveConflict(cx) {
     const doc = this.doc, c = doc.conflict;
-    if (!c) return;
-    const disk = c.raw !== undefined ? c.raw.replace(/\r\n/g, "\n") : "";
+    if (c?.kind === "replaced") {
+      notify({ title: `Cannot save ${doc.name}`, body: replacedText(c.now), level: "error" });
+      return;
+    }
+    if (c?.raw === undefined) return; // no version on disk to compare with
+    const disk = (c.raw ?? "").replace(/\r\n/g, "\n");
     const choice = await this.replies.ask("compare", {
       title: `${doc.name} changed on disk`,
       body: c.kind === "save" ? "The file was changed outside the editor after you opened it. Saving would overwrite that change." : "The file was changed outside the editor while you have unsaved changes.",
       diff: unified(disk, doc.text(), { from: `${doc.name} (on disk)`, to: `${doc.name} (editor)` }),
       buttons: [{ id: "cancel", label: "Cancel" }, { id: "disk", label: "Use Disk Version", kind: "danger" }, { id: "mine", label: "Overwrite with Mine", kind: "primary" }],
     }, { width: 0.7, height: 0.7 });
-    if (choice === "mine") {
-      doc.keepMine();
-      await doc.save({ overwrite: true });
-      if (doc.lsp) this.lsp?.save(doc.path, doc.text());
-    } else if (choice === "disk") {
+    if (choice === "disk") return this.useDisk(cx);
+    if (choice !== "mine") return;
+    doc.keepMine(c);
+    try {
+      // Changed again since the dialog opened: a new conflict, shown by its bar.
+      if (await doc.save()) this.saved();
+    } catch (e) {
+      doc.conflict ??= c; // not written: the choice stays open
+      notify({ title: `Cannot save ${doc.name}`, body: String(e?.message ?? e), level: "error" });
+    }
+    cx.notify();
+  }
+
+  // useDisk gives up the editor's text for the disk's.
+  async useDisk(cx) {
+    const doc = this.doc;
+    try {
       if (await doc.reload({ discard: true })) this.lsp?.change(doc.path, doc.text());
+    } catch (e) {
+      notify({ title: `Cannot read ${doc.name}`, body: String(e?.message ?? e), level: "error" });
     }
     cx.notify();
   }
@@ -260,7 +328,14 @@ export class FileView {
         title: `Save changes to ${doc.name}?`, body: "Your changes are lost if you don't save them.",
         buttons: [{ id: "cancel", label: "Cancel" }, { id: "discard", label: "Don't Save", kind: "danger" }, { id: "save", label: "Save", kind: "primary" }],
       }, { width: 420, height: 150 });
-      if (choice === "save") { if (!(await this.save(cx))) return; }
+      if (choice === "save") {
+        if (!(await this.save(cx))) return;
+        doc.updateDirty();
+        if (doc.dirty) { // typed while the save ran: nobody was asked about that text
+          notify({ title: `${doc.name} stays open`, body: "You typed while it was saved: that text is not saved yet.", level: "info" });
+          return;
+        }
+      }
       else if (choice === "discard") { doc.dirty = false; await doc.dropBackup(); }
       else return;
     }
@@ -288,7 +363,7 @@ export class FileView {
 
   async reloadFromDisk(cx) {
     const doc = this.doc;
-    if (doc.kind !== "text" || doc.saving) return;
+    if (doc.kind !== "text") return;
     try {
       if (await doc.reload() && doc.lsp) this.lsp?.change(doc.path, doc.text());
     } catch { /* the next change or poll tries again */ }
@@ -340,7 +415,6 @@ export class FileView {
 
   lspReady() {
     const doc = this.doc;
-    if (!this.lsp) { notify({ title: "Language features", body: `Language servers run on this computer only; this file is on ${this.machine}.`, level: "info" }); return false; }
     if (!doc.state || !doc.lsp) {
       notify({ title: "Language features", body: doc.lang.lsp ? (doc.lspError ?? "The language server is starting…") : `No language server for ${doc.lang.label}.`, level: "info" });
       return false;
@@ -356,7 +430,7 @@ export class FileView {
       const locations = (await this.lsp.request(method, params)) ?? [];
       if (!locations.length) { notify({ title: titles[method], body: "None found.", level: "info", timeout: 2500 }); return; }
       if (locations.length === 1 && method !== "references") { this.goTo(locations[0].path, locations[0].range.start, cx); return; }
-      showPanel("references", { title: titles[method], symbol: this.symbolAt(), space: this.space, root: this.root, locations: await this.withPreviews(locations) });
+      showPanel("references", { title: titles[method], symbol: this.symbolAt(), space: this.space, machine: this.machine, root: this.root, locations: await this.withPreviews(locations) });
     } catch (e) {
       if (e.code !== -32800) notify({ title: titles[method], body: String(e.message), level: "error" });
     }
@@ -406,7 +480,8 @@ export class FileView {
   // their editors (they stay unsaved, as in VS Code), to other files on disk.
   async applyEdit(edit, cx, title = "Rename symbol") {
     let files = 0;
-    const open = liveFiles(this.space);
+    // In any space: the server's positions count in the text an open editor has.
+    const open = spaces().flatMap((s) => liveFiles(s.id)).filter((f) => (f.machine ?? null) === this.machine);
     for (const change of edit?.changes ?? []) {
       const other = change.path !== this.path && open.find((f) => f.path === change.path);
       if (change.path === this.path) this.applyEdits(change.edits);
@@ -430,24 +505,18 @@ export class FileView {
     }
   }
 
+  // editOnDisk applies a change to a file that is not open; false, with a notification, when it cannot.
   async editOnDisk(change) {
-    const tmp = new Doc(change.path, this.machine);
-    await tmp.load(() => {});
-    try {
-      if (!tmp.editable) { notify({ title: "Edit", body: `${this.rel(change.path)} cannot be edited here.`, level: "error" }); return false; }
-      let text = tmp.text();
-      for (const e of [...change.edits].sort((a, b) => b.range.start.line - a.range.start.line || b.range.start.character - a.range.start.character)) {
+    const sorted = [...change.edits].sort((a, b) => b.range.start.line - a.range.start.line || b.range.start.character - a.range.start.character);
+    const why = await changeOnDisk(change.path, this.machine, (text) => {
+      for (const e of sorted) {
         const starts = lineStarts(text);
         text = text.slice(0, posToOffset(starts, e.range.start, text.length)) + e.newText + text.slice(posToOffset(starts, e.range.end, text.length));
       }
-      tmp.setText(text);
-      tmp.dirty = true;
-      if (await tmp.save()) return true;
-      notify({ title: "Edit", body: `${this.rel(change.path)} changed on disk; it was not changed there.`, level: "error" });
-      return false;
-    } finally {
-      tmp.release();
-    }
+      return text;
+    });
+    if (why) notify({ title: "Edit", body: `${this.rel(change.path)} ${why}: it was not changed.`, level: "error" });
+    return !why;
   }
 
   // --- refactoring ---
@@ -516,7 +585,7 @@ export class FileView {
   async contextMenu(cx, kind) {
     const doc = this.doc;
     if (!doc.state) return;
-    const lsp = Boolean(this.lsp && doc.lsp) || (this.lsp ? "No language server for this file" : "Language servers run on this computer only");
+    const lsp = Boolean(doc.lsp) || "No language server for this file";
     const off = lsp === true ? false : lsp;
     const sel = doc.state.selected_range();
     const nav = navState(this.space);
@@ -714,6 +783,11 @@ export class FileView {
   }
 
   openPicker(prefix) {
+    // A file opened while its machine was away or busy has no workspace yet (findRoot): Quick Open would list the machine's home.
+    if (!this.root) {
+      notify({ title: "Quick Open", body: `The workspace of this file is not known yet: ${this.machine ?? "its machine"} has not answered.`, level: "info" });
+      return;
+    }
     openOverlay({
       mod: MODS.code, kind: "dialog", width: 640, height: 440,
       props: { view: "picker", prefix, pane: this.pane, space: this.space, machine: this.machine, root: this.root, path: this.path, lsp: Boolean(this.doc.lsp) },
@@ -751,6 +825,11 @@ export class FileView {
     if (this.doc.queued) { this.doc.queued = false; cx.spawn(async (cx) => this.load(cx)); }
     else if (this.doc.revealDue && this.doc.kind === "text") this.reveal(cx);
     if (this.watchDue && this.doc.kind === "text") { this.watchDue = false; this.watch(cx); }
+    // The save took a change on disk after it (Doc.save): the language server gets the new text too.
+    if (this.doc.reloadedText) {
+      this.doc.reloadedText = false;
+      if (this.doc.lsp) this.lsp?.change(this.doc.path, this.doc.text());
+    }
     if (this.pollDue) {
       this.pollDue = false;
       if (!this.polling) { this.polling = true; cx.spawn(async (cx) => { try { await this.reloadFromDisk(cx); } finally { this.polling = false; } }); }
@@ -770,7 +849,7 @@ export class FileView {
     if (state !== this.published) {
       this.published = state;
       registerFile(this.pane, { path: this.path, machine: this.machine, space: this.space, preview: this.preview, dirty: this.doc.dirty });
-      if (!this.preview && this.root) rememberRecent(this.root, this.rel());
+      if (!this.preview && this.root) rememberRecent(this.machine, this.root, this.rel());
     }
   }
 
@@ -796,6 +875,7 @@ export class FileView {
       })
       .child(this.renderToolbar(t))
       .when(Boolean(doc.conflict || doc.notice), (el) => el.child(this.renderBanner(t)))
+      .when(doc.kept.length > 0, (el) => el.child(this.renderKept(t)))
       .when(Boolean(this.find && doc.state), (el) => el.child(this.renderFind(t)))
       .child(div().id("code-body").flex_1().min_h(0).relative()
         .on_mouse_up("left", (e, cx) => this.onEditorClick(e, cx))
@@ -816,24 +896,43 @@ export class FileView {
     cx.notify();
   }
 
-  renderBanner(t) {
-    const doc = this.doc, c = doc.conflict;
-    const bar = (kind, text, actions) => h_flex().id("banner").flex_none().min_h(32).px(12).py(4).gap(10).items_center()
+  // renderBar is a line over the text: kind "info", "warning" or "error", actions [id, label, run(cx)].
+  renderBar(t, id, kind, text, actions) {
+    return h_flex().id(id).flex_none().min_h(32).px(12).py(4).gap(10).items_center()
       .bg(/** @type {import("gpui-kit").Color} */ (kind === "error" ? t.ansi1 + "22" : kind === "info" ? t.ansi4 + "1a" : t.blocked + "22")).border_b(1).border_color(t.border)
       .child(icon(kind === "error" ? "error" : kind === "info" ? "info" : "alert", 14).text_color(kind === "error" ? t.ansi1 : kind === "info" ? t.ansi4 : t.blocked))
       .child(div().flex_1().min_w(0).text_size(12).child(text))
       .children(actions.map(([id, label, fn]) => div().id(`ban-${id}`).px(8).h(22).flex().items_center().rounded(5).text_size(12)
         .border_1().border_color(t.input).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { fn(cx); cx.notify(); }).child(label)));
+  }
+
+  // renderKept offers the newest unsaved text of an earlier session whose file changed since.
+  renderKept(t) {
+    const doc = this.doc, text = doc.kept[0];
+    const act = (run) => (cx) => cx.spawn(async (cx) => {
+      try {
+        await run();
+      } catch (e) {
+        notify({ title: `The kept changes of ${doc.name}`, body: String(e?.message ?? e), level: "error" });
+      }
+      cx.notify();
+    });
+    return this.renderBar(t, "kept", "warning", "Unsaved changes from an earlier session are kept, but the file changed on disk since.", [
+      ["compare", "Compare", () => this.replies.ask("compare", { title: `${doc.name}: kept changes`, diff: unified(doc.text(), text, { from: "editor", to: "kept changes" }), buttons: [{ id: "close", label: "Close", kind: "primary" }] }, { width: 0.7, height: 0.7 })],
+      ...(doc.editable ? [["restore", "Restore", act(() => doc.restoreKept())]] : []),
+      ["discard", "Discard", act(() => doc.discardKept())]]);
+  }
+
+  renderBanner(t) {
+    const doc = this.doc, c = doc.conflict;
+    const bar = (kind, text, actions) => this.renderBar(t, "banner", kind, text, actions);
     if (!c) return bar("info", doc.notice, []);
     if (c.kind === "restored") return bar("info", "Unsaved changes from your last session were restored.", [["ok", "OK", () => { doc.conflict = null; }]]);
-    if (c.kind === "backup") return bar("warning", "Unsaved changes from an earlier session are kept, but the file changed on disk since.", [
-      ["compare", "Compare", () => this.replies.ask("compare", { title: `${doc.name}: kept changes`, diff: unified(doc.text(), c.text, { from: "on disk", to: "kept changes" }), buttons: [{ id: "close", label: "Close", kind: "primary" }] }, { width: 0.7, height: 0.7 })],
-      ["restore", "Restore", () => doc.restoreBackup()],
-      ["discard", "Discard", (cx) => cx.spawn(async (cx) => { await doc.discardBackup(); cx.notify(); })]]);
-    if (c.kind === "deleted") return bar("warning", "The file was deleted on disk. Saving creates it again.", [["ok", "OK", () => { doc.conflict = null; doc.diskRaw = null; }]]);
+    if (c.kind === "deleted") return bar("warning", "The file was deleted on disk. Saving creates it again.", [["ok", "OK", () => doc.acceptDeletion()]]);
+    if (c.kind === "replaced") return bar("warning", replacedText(c.now), []);
     return bar("warning", c.kind === "save" ? "The file changed on disk; it was not saved." : "The file changed on disk while you have unsaved changes.", [
       ["resolve", "Compare…", (cx) => cx.spawn(async (cx) => this.resolveConflict(cx))],
-      ["reload", "Use Disk Version", (cx) => cx.spawn(async (cx) => { if (await doc.reload({ discard: true })) this.lsp?.change(doc.path, doc.text()); cx.notify(); })],
+      ["reload", "Use Disk Version", (cx) => cx.spawn(async (cx) => this.useDisk(cx))],
       ["mine", "Keep Mine", () => doc.keepMine()]]);
   }
 
@@ -1028,7 +1127,6 @@ export class FileView {
 
   lspLabel(server) {
     const doc = this.doc;
-    if (!this.lsp) return "LSP: this computer only";
     if (doc.lspError) return "LSP: unavailable";
     if (!doc.lsp) return this.lsp.connected ? "LSP: none" : "LSP: starting…";
     return server ? `${server.name}: ${server.state}` : doc.lsp.server;
@@ -1040,7 +1138,7 @@ export class FileView {
     const doc = this.doc;
     if (doc.dirty) {
       await doc.backup().catch(() => {});
-      notify({ title: `${doc.name} was closed with unsaved changes`, body: "They are kept: open the file again to get them back.", level: "warning" });
+      if (!doc.dirty) await doc.dropBackup(); // a save ended while the backup was written
     }
     if (doc.lsp) this.lsp?.closeDoc(doc.path);
     doc.release();
@@ -1048,5 +1146,8 @@ export class FileView {
     this.findReplace?.release();
     await this.lsp?.dispose();
     if (this.pane && !panes().some((p) => p.pane === this.pane)) unregisterFile(this.pane);
+    // A save that still runs may yet write that text: it says itself when it cannot.
+    if (doc.saving) await doc.running.catch(() => {});
+    if (doc.dirty) notify({ title: `${doc.name} was closed with unsaved changes`, body: "They are kept: open the file again to get them back.", level: "warning" });
   }
 }

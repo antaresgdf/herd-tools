@@ -44,6 +44,21 @@ test("the CLIs run with ~/.local/bin first in PATH, where a Mac without git gets
   assert.equal(ran.stdout, `${home}/.local/bin:/usr/bin:/bin`);
 });
 
+test("a run on another machine says that nobody sits there; one here does not", () => {
+  const home = mkdtempSync(join(tmpdir(), "herdr-unattended-"));
+  const bin = join(home, ".local/share/herdr-tools/versions/1.2.3/bin");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(join(home, ".local", "bin"), { recursive: true });
+  for (const name of ["ws", "herdr-tools"]) writeFileSync(join(bin, name), '#!/bin/sh\nprintf %s "$WS_UNATTENDED"\n', { mode: 0o755 });
+  symlinkSync(join(bin, "herdr-tools"), join(home, ".local", "bin", "herdr-tools"));
+  const ran = (pin) => {
+    const [cmd, argv] = toolCommand("ws", ["pull"], pin);
+    return spawnSync(cmd, argv, { env: { PATH: "/usr/bin:/bin", HOME: home }, encoding: "utf8" }).stdout;
+  };
+  assert.equal(ran({ version: "1.2.3", mark: false }), "1");
+  assert.equal(ran(null), "");
+});
+
 test("apiProblem accepts the API these mods need and says when an install sets the rest right", () => {
   const ok = { code: 0, stdout: JSON.stringify({ version: "0.2.0", api: API }), stderr: "" };
   assert.equal(apiProblem("ws", null, ok), null);

@@ -24,12 +24,18 @@ export function stateDir(env = process.env) {
   return path.join(base, 'herdr-tools');
 }
 
+/**
+ * The daemon's files. herdr-tools names them after the release
+ * (HERDR_TOOLS_LSPD_NAME=lspd-<version>): on a machine other computers use
+ * with other releases, each release keeps its own daemon.
+ */
 export function statePaths(env = process.env) {
   const dir = stateDir(env);
+  const name = env.HERDR_TOOLS_LSPD_NAME || 'lspd';
   return {
     dir,
-    state: path.join(dir, 'lspd.json'),
-    lock: path.join(dir, 'lspd.lock'),
-    log: path.join(dir, 'lspd.log'),
+    state: path.join(dir, `${name}.json`),
+    lock: path.join(dir, `${name}.lock`),
+    log: path.join(dir, `${name}.log`),
   };
 }

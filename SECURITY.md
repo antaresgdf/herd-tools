@@ -52,7 +52,15 @@ it does not send an expired token.
 | machines from `hc machine ls` | the release, sent through `hc` |
 
 **Local services.** The language-server daemon listens on `127.0.0.1` only and refuses connections without the
-token from its state file.
+token from its state file. While a dialog hands over the passphrase of another machine's SSH key, `herdr-tools
+unlock` listens there too: for one connection with a one-time token, at most 30 seconds. The passphrase goes through
+`hc` to `ssh-add` on that machine; it is in no file, argument, environment or shared state.
+
+**Other machines.** In a space on a machine from `hc machine ls`, the mods run `ws`, `git`, `rg` and `sh` there
+through `hc` and read what they print as data: JSON of a known shape, file text up to 7 MB, images up to 5 MB.
+Nothing a machine prints runs here. git, `ws message` (**✦ Generate**) and pushes use that machine's own
+credentials and agent sign-ins. Plan limits are read there too, with that machine's sign-ins, from that machine;
+only a hash of the account's id comes back to tell accounts apart.
 
 ## How the release is checked
 

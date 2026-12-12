@@ -4,7 +4,7 @@
 // to the next handler, so the system opens them as before.
 import { spaces } from "herdr";
 import { workspaceOf, openFile } from "./context.js";
-import { probe } from "./io.js";
+import { probe, MachineAway, MachineBusy } from "./io.js";
 import { resolve } from "./lib/paths.js";
 import { languageOf } from "./lib/lang.js";
 
@@ -23,7 +23,13 @@ export async function handleLink({ link, source }) {
   const kind = await probe(path, machine);
   if (kind === "missing" || kind === "dir") return "pass";
   if (kind === "binary" && languageOf(path).viewer !== "image") return "pass";
-  const ws = await workspaceOf(space).catch(() => null);
-  openFile({ space: space.id, root: ws?.root ?? path.slice(0, path.lastIndexOf("/")), machine, path, line: link.line ?? null, column: link.column ?? null });
+  // A machine away or busy: no root yet; the editor finds it once the machine answers (findRoot).
+  let root;
+  try {
+    root = (await workspaceOf(space))?.root ?? path.slice(0, path.lastIndexOf("/"));
+  } catch (e) {
+    root = e instanceof MachineAway || e instanceof MachineBusy ? null : path.slice(0, path.lastIndexOf("/"));
+  }
+  openFile({ space: space.id, root, machine, path, line: link.line ?? null, column: link.column ?? null });
   return "handled";
 }

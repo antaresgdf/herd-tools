@@ -5,6 +5,7 @@
       "ui.js",
       "tools.js",
       "env.js",
+      "machines.js",
       "contracts.js",
       "release.js",
       "bootstrap.js"
@@ -15,6 +16,7 @@
       "dialogs.js",
       "tools.js",
       "env.js",
+      "machines.js",
       "contracts.js",
       "release.js",
       "bootstrap.js"
@@ -25,6 +27,7 @@
       "clone/clones.js",
       "tools.js",
       "env.js",
+      "machines.js",
       "contracts.js",
       "release.js",
       "bootstrap.js"
@@ -36,6 +39,7 @@
       "dialogs.js",
       "tools.js",
       "env.js",
+      "machines.js",
       "contracts.js",
       "catalog.js",
       "release.js",

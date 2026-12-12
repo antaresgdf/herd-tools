@@ -139,5 +139,5 @@ a three-way merge. Details: [docs/agents.md](agents.md#clones-of-shipped-mods).
 
 One daemon per user (`lspd`) runs the language servers for all projects, so two editor tabs of one project share
 one server. Node and each server are separate packages, installed the first time a file needs them, with the same
-SHA-256 checks as the release. The servers run on this computer only: a space on another machine gets editing,
-the tree and search, but no code navigation.
+SHA-256 checks as the release. Another machine (ssh) runs its own daemon in a terminal of hc there, reached through a port forwarded on hc's ssh
+connection (`herdr-tools lsp remote`); a machine reached with `--via` has none.

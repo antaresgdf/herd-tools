@@ -15,7 +15,7 @@ problems you can meet in the window.
 
 | Check | `FAIL` means | Do |
 |---|---|---|
-| `state`, `release` | the release is not installed, or another one is | restart Herdr: the mods install the release their `release.js` names; watch the notifications |
+| `state`, `current`, `release` | no release is installed, `current` is not the one the last install recorded, or the release this `herdr-tools` runs from is broken (with `-on`: the one the mods here use) | restart Herdr: the mods install the release their `release.js` names; watch the notifications |
 | `ws`, `herdr-agents` | the CLI does not run, or its version or API differs from the release | same as above; an update of the mods without a restart can cause it |
 | `rg` | ripgrep of the release does not run | install the release again (restart Herdr) |
 | `git` | no `git` on `PATH` | Linux: install git (`sudo apt install git`); macOS: restart Herdr, the release brings git |
@@ -88,6 +88,27 @@ The sidebar asks `ws where` on the space's machine. If `ws` is not installed the
 run `herdr-tools install -on <machine>`. A space groups by the folder of its first terminal: `cd` into the
 project in that terminal, or open the space in the project folder.
 
+## A machine says it is out of reach, busy, or that herdr-tools did not install
+
+- **"*machine* is out of reach"**: Herdr has no connection to the machine. Connect it again in the Spaces list;
+  the mods do not ask a machine that is away.
+- **"The connection to *machine* was lost while a command ran there"**: what the command did is unknown. Refresh
+  (the Repos panel's ↻) and look before you repeat a push or a commit.
+- **"*machine* runs 16 commands already"**: herdr-core there runs at most 16 programs at once for every client.
+  Wait for an agent's or a build's command to finish.
+- **"On *machine*: … git on *machine* signs in with that machine's own keys"**: fetch, pull and push of a space
+  there run git there, with no terminal to ask in. Give that machine its own SSH key for the remote (and accept
+  the remote's host key once: `ssh -T git@github.com` there), or run `gh auth setup-git` there for HTTPS.
+- **"the SSH key … was not unlocked within 10s"**: the key on that machine has a passphrase, and its agent
+  (gnome-keyring on a Linux desktop) asks for it on that machine's own screen. Enter it in
+  the dialog that opens: it goes to `ssh-add` there, is stored nowhere, and the run is repeated. The key stays
+  unlocked until you log out there. `ssh-add` in a terminal on that machine does the same.
+- **✦ Generate on another machine** asks the commit agent installed and signed in there. Agents settings shows
+  what that machine has; New task says when the default agent is not there.
+- **"installing herdr-tools on *machine*: …"**: the mods try again after 1, 5, 15 and then 60 minutes, not at every
+  click. Fix the cause (disk space, `~/.local/bin` not writable) and run `herdr-tools install -on <machine>`, then
+  `herdr-tools doctor -on <machine>`. On Linux the machine needs its own git.
+
 ## `⚠ N` next to a project
 
 `ws check` found `N` differences between `.ws.json`, the tasks and the disk. Click the pencil to see them, with a
@@ -119,10 +140,14 @@ fix for each one that loses no work. The finding table is in the [ws reference](
 
 - The status bar shows **LSP: install …**: the package is not installed; click it.
 - See the daemon and the servers: `herdr-tools lsp status`.
-- Read the log: `~/.local/state/herdr-tools/lspd.log` (or `$XDG_STATE_HOME/herdr-tools/lspd.log`).
+- Read the log: `~/.local/state/herdr-tools/lspd-<version>.log` (or `$XDG_STATE_HOME/herdr-tools/lspd-<version>.log`).
 - Restart the daemon: `herdr-tools lsp stop`; the editor starts it again.
 - A server that crashed five times in 3 minutes stays `failed` until the daemon restarts.
-- In a space on another machine there are no language servers.
+- In a space on another machine: "Language servers are not installed on *machine*" — install them from the status
+  bar (they go to that machine; a release installed here from a dist folder sends them from it, so it must hold that machine's platform: `node tools/dist.mjs --all`). "no ssh connection of hc to forward a port on" — the
+  machine is reached with `--via`: it has no language servers, and the editor asks again only when a file does, the Problems panel every 5 minutes.
+  "none of hc's ssh connections reaches …" — the machine is not connected (`hc machine ls`). "hc keeps no ssh
+  connection here yet" — hc is connecting; the editor asks again by itself.
 
 ## A diagram does not show
 

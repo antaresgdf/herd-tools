@@ -72,9 +72,10 @@ func (c *Codex) Fetch(ctx context.Context) Report {
 	var u codexUsage
 	headers := map[string]string{"Authorization": "Bearer " + creds.AccessToken, "ChatGPT-Account-Id": creds.AccountID}
 	if bad := get(ctx, c.Client, "codex", c.URL, headers, now, &u); bad != nil {
+		bad.Account = AccountKey("codex", creds.AccountID) // a refusal is still of this account
 		return *bad
 	}
-	r := Report{Provider: "codex", Plan: u.PlanType, Windows: []Window{}, FetchedAt: now}
+	r := Report{Provider: "codex", Plan: u.PlanType, Account: AccountKey("codex", creds.AccountID), Windows: []Window{}, FetchedAt: now}
 	if u.RateLimit != nil {
 		for _, w := range []*codexWindow{u.RateLimit.Primary, u.RateLimit.Secondary} {
 			if w == nil {

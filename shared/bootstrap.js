@@ -11,8 +11,8 @@
 // (release.js), so they install exactly the release whose files they name.
 // The archive for this computer must match SHA256SUMS; it is unpacked and
 // its herdr-tools install puts it in place. With VERSION, nothing happens
-// when that release is the one in use. One install runs at a time: several
-// mods start at once and all find the CLIs missing.
+// when that release is the one in use, with all its CLIs. One install runs at
+// a time: several mods start at once and all find the CLIs missing.
 // String.raw keeps the script as written; it has no "$" + "{" for that reason.
 export const INSTALL = String.raw`set -eu
 say() { printf 'herdr-tools: %s\n' "$*" >&2; }
@@ -50,7 +50,8 @@ work=
 trap 'rm -rf "$work"; rmdir "$lock"' EXIT
 trap 'exit 1' INT TERM
 work=$(mktemp -d "$data/staging/install-XXXXXX")
-if [ -n "$version" ] && grep -q "\"version\": \"$version\"" "$data/current/release.json" 2>/dev/null; then
+whole() { for c in ws herdr-agents herdr-tools rg; do [ -x "$data/current/bin/$c" ] || return 1; done; }
+if [ -n "$version" ] && whole && grep -q "\"version\": \"$version\"" "$data/current/release.json" 2>/dev/null; then
   say "herdr-tools $version is installed"
   exit 0
 fi

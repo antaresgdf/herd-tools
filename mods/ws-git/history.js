@@ -45,17 +45,19 @@ const SHAPES = {
 };
 
 export class Nav {
-  // dir: task or project root. inTask: dir is a task root.
+  // dir: task or project root, on machine (null: this computer). inTask: dir is a task root.
   // ws(args, timeout?): runs ws in dir; resolves with its JSON, rejects with a message.
   // call(args, timeout): runs ws in dir; resolves with {ok, error}.
-  // inputs: text states made in the panel's init {commit (a textarea), tagName, tagMessage, origin}.
+  // drafts: the fields' texts per repository (drafts.js): commit (a textarea), tagName, tagMessage, origin.
   // close(cx): leaves the screens. first: the first screen.
-  constructor({ dir, inTask, ws, call, inputs, close }, first, cx) {
+  constructor({ dir, machine, inTask, ws, call, drafts, close }, first, cx) {
     this.dir = dir;
+    this.machine = machine;
     this.inTask = inTask;
     this.ws = ws;
     this.call = call;
-    this.inputs = inputs;
+    this.drafts = drafts;
+    this.inputs = drafts.inputs; // of the repository on top
     this.close = close;
     /** @type {((cx: any) => void) | null} the Changes tab's commit, for ⌘↵ in the message */
     this.commitNow = null;
@@ -84,8 +86,17 @@ export class Nav {
     return s.kind === "repo" ? s.parts[s.tab] : s;
   }
 
+  // draft is the texts typed for repo: {value(name), set(name, text)}. Only its
+  // own: the same repository of another project or machine has others.
+  draft(repo) {
+    const key = JSON.stringify([this.machine, this.dir, repo]);
+    return { show: () => this.drafts.show(key), value: (name) => this.drafts.value(key, name), set: (name, text) => this.drafts.set(key, name, text) };
+  }
+
+  // Only a first screen without a repository (Nav.log) is pushed during render, where fields cannot be set.
   push(screen, cx) {
     this.stack.push(screen);
+    if (screen.repo) this.draft(screen.repo).show();
     this.load(this.part(screen), cx);
     // The header names the branch, which the changes say.
     if (screen.kind === "repo" && screen.tab !== "changes") this.load(screen.parts.changes, cx);
@@ -93,7 +104,10 @@ export class Nav {
 
   back(cx) {
     if (this.stack.length === 1) this.close(cx);
-    else this.stack.pop();
+    else {
+      this.stack.pop();
+      if (this.top().repo) this.draft(this.top().repo).show();
+    }
   }
 
   args(p) {
@@ -143,7 +157,7 @@ export class Nav {
       p.busy = null;
       if (r.ok) {
         done?.();
-        markChanged(this.dir);
+        markChanged(this.machine, this.dir);
       }
       for (const q of [p, ...also.filter((q) => q !== p && q.data !== undefined)]) this.load(q, cx);
       if (!r.ok) p.actError = r.error;
@@ -317,6 +331,6 @@ export class Nav {
         .child(div().text_size(11).text_color(t.ansi1).child(`−${deleted}`)))
       .child(fill(v_virtual_list("ws-files", d.files.length, FILE_ROW, (i) => d.files[i].path,
         (range) => d.files.slice(range.start, range.end).map(row))
-        .on_item_click((path) => openDiff({ dir: this.dir, repo: s.repo, path, hash: d.hash })), "ws-files"));
+        .on_item_click((path) => openDiff({ machine: this.machine, dir: this.dir, repo: s.repo, path, hash: d.hash })), "ws-files"));
   }
 }

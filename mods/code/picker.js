@@ -7,20 +7,21 @@ import { props, theme, closeOverlay, shared, notify } from "herdr";
 import { listFiles } from "./io.js";
 import { rank, parseLocation, matchScore } from "./lib/fuzzy.js";
 import { LspClient, SYMBOL_KIND } from "./lsp.js";
-import { openFile, postRequest, RECENT } from "./context.js";
+import { openFile, postRequest, recentKey, RECENT } from "./context.js";
 import { icon, highlighted } from "./widgets.js";
 import { languageOf } from "./lib/lang.js";
 import { fill, spinner } from "./ui.js";
 
 const ROW = 30;
-const fileLists = new Map(); // root → {at, files: Promise<string[]>}
+const fileLists = new Map(); // place (recentKey) → {at, files: Promise<string[]>}
 
 function filesOf(root, machine) {
-  const cached = fileLists.get(root);
+  const key = recentKey(machine, root);
+  const cached = fileLists.get(key);
   if (cached && Date.now() - cached.at < 30000) return cached.files;
   const files = listFiles(root, machine);
-  fileLists.set(root, { at: Date.now(), files });
-  files.catch(() => fileLists.delete(root));
+  fileLists.set(key, { at: Date.now(), files });
+  files.catch(() => fileLists.delete(key));
   return files;
 }
 
@@ -45,7 +46,7 @@ export class Picker {
     this.files = null;
     this.symbols = null;
     this.error = null;
-    this.lsp = this.p.machine ? null : new LspClient(() => {});
+    this.lsp = new LspClient(() => {}, this.p.machine ?? null);
     this.lsp?.start(cx);
     cx.spawn(async (cx) => {
       try { this.files = await filesOf(this.p.root, this.p.machine); } catch (e) { this.error = String(e?.message ?? e); }
@@ -75,7 +76,7 @@ export class Picker {
   fileItems(value) {
     if (!this.files) return [];
     const { query, line, column } = parseLocation(value);
-    const recent = (shared(RECENT) ?? {})[this.p.root] ?? [];
+    const recent = (shared(RECENT) ?? {})[recentKey(this.p.machine, this.p.root)] ?? [];
     if (!query) {
       const set = new Set(this.files);
       return recent.filter((r) => set.has(r)).slice(0, 30).map((rel) => ({ key: rel, rel, recent: true, line, column }));

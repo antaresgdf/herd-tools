@@ -2,14 +2,14 @@
 // and the plan limits shown in the sidebar.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { appHome, closeOverlay, home, knownAgents, props, readTextFile, run, setShared, shared, theme } from "herdr";
-import { DEFAULT, DISABLED, setDefault, setEnabled, settingsRows } from "./catalog.js";
-import { cli, fetchLimits, findProviders } from "./cli.js";
+import { appHome, closeOverlay, home, knownAgents, machines, props, readTextFile, run, setShared, shared, theme } from "herdr";
+import { DEFAULT, DISABLED, machineChoices, setDefault, setEnabled, settingsRows } from "./catalog.js";
+import { cli, fetchLimits, fetchMachineLimits, findProviders, reachable } from "./cli.js";
 import { openActivity } from "./nav.js";
 import clones from "./clones.js";
 import { staleClones } from "./drift.js";
 import { Actions, cliArgs, rows as skillRows } from "./skills.js";
-import { FOUND, INTERVALS, LIMITS, SETTINGS, hasPlanLimits, listed, problem, usageSettings, withChoice } from "./usage.js";
+import { FOUND, INTERVALS, LIMITS, MACHINE_LIMITS, SETTINGS, hasPlanLimits, listed, problem, signedInElsewhere, usageSettings, withChoice } from "./usage.js";
 import { button, iconButton, note, spinner, tabs } from "./ui.js";
 import { badge, limitWindows, programIcon, section, toggle } from "./widgets.js";
 
@@ -18,7 +18,10 @@ const TABS = [{ id: "agents", label: "Agents" }, { id: "skills", label: "Skills"
 export class Settings {
   constructor(options, cx) {
     this.tab = TABS.some((x) => x.id === options?.tab) ? options.tab : "agents";
-    this.agents = null; // knownAgents() of this computer
+    // The machine the Agents and Skills tabs look at: null for this computer. The
+    // switches and the star apply to every machine; installs and skills are each machine's own.
+    this.machine = null;
+    this.agents = null; // knownAgents() of this.machine
     this.agentsError = null;
     this.skills = null; // herdr-agents skills status
     this.skillsError = null; // reading the skill folders failed
@@ -35,15 +38,21 @@ export class Settings {
   // signed in since the sidebar last looked.
   findProviders(cx) {
     cx.spawn(async () => { await findProviders({ force: true }); });
+    // Agents signed in only on another machine are listed too, to turn them on.
+    cx.spawn(async () => { await fetchMachineLimits({ detect: true }); });
   }
 
   loadAgents(cx) {
     this.agentsError = null;
+    const on = this.machine;
     cx.spawn(async (cx) => {
       try {
-        this.agents = await knownAgents({ on: null });
+        const agents = await knownAgents({ on });
+        if (on !== this.machine) return; // another machine was picked meanwhile
+        this.agents = agents;
       } catch (e) {
-        this.agentsError = `Could not check installed agents: ${e?.message ?? e}`;
+        if (on !== this.machine) return;
+        this.agentsError = `Could not check installed agents${on ? ` on ${on}` : ""}: ${e?.message ?? e}`;
       }
       cx.notify();
       if (this.tab === "skills") this.loadSkills(cx);
@@ -73,14 +82,36 @@ export class Settings {
     if (!this.agents) return;
     this.skillsError = null;
     const keys = this.agents.filter((a) => a.installed).map((a) => a.key);
+    const on = this.machine;
     cx.spawn(async (cx) => {
       try {
-        this.skills = await cli(["skills", "status", "-agents", keys.join(",")]);
+        const skills = await cli(["skills", "status", "-agents", keys.join(",")], { on });
+        if (on !== this.machine) return;
+        this.skills = skills;
       } catch (e) {
+        if (on !== this.machine) return;
         this.skillsError = e.message;
       }
       cx.notify();
     });
+  }
+
+  // pick looks at another machine's agents and skills.
+  pick(machine, cx) {
+    if (machine === this.machine) return;
+    this.machine = machine;
+    this.agents = null;
+    this.skills = null;
+    this.confirm = null;
+    this.loadAgents(cx);
+  }
+
+  // machinePicker offers this computer and the machines whose spaces Herdr can reach, when there are any.
+  machinePicker(t) {
+    const choices = machineChoices(machines(), this.machine);
+    if (choices.length < 2) return null;
+    const items = choices.map((m) => ({ id: m ?? "", label: m ?? "This computer" }));
+    return tabs(t, "agents-settings-machines", items, this.machine ?? "", (id, cx) => this.pick(id || null, cx));
   }
 
   select(tab, cx) {
@@ -94,6 +125,7 @@ export class Settings {
   }
 
   render(t = /** @type {Record<string, import("gpui-kit").Color>} */ (theme())) {
+    const picker = this.tab === "usage" ? null : this.machinePicker(t);
     return v_flex().size_full().bg(t.popover).text_size(13).text_color(t.foreground)
       .child(h_flex().h(48).flex_none().px(16).gap(12).items_center().border_b(1).border_color(t.border)
         .child(div().text_size(14).font_semibold().child("Agents settings"))
@@ -103,6 +135,7 @@ export class Settings {
       .when(this.stale.length > 0, (el) => el.child(this.staleBanner(t)))
       .when(Boolean(this.driftError), (el) => el.child(div().flex_none().mx(16).mt(10).child(note(t, this.driftError, t.blocked))))
       .child(v_flex().id("agents-settings-body").flex_1().min_h(0).px(16).py(12).gap(10).overflow_y_scrollbar()
+        .when(this.tab !== "usage" && Boolean(picker), (el) => el.child(picker))
         .child(this.tab === "agents" ? this.agentsTab(t) : this.tab === "skills" ? this.skillsTab(t) : this.usageTab(t)));
   }
 
@@ -155,7 +188,8 @@ export class Settings {
       .child(h_flex().child(button(t, "skills-retry", "Try again", (_e, cx) => this.loadSkills(cx))));
     if (!this.skills) return v_flex().gap(8).child(intro).child(h_flex().gap(8).items_center().child(spinner(t)).child(note(t, "Looking at skill folders…")));
     const names = Object.fromEntries((this.agents ?? []).map((a) => [a.key, a.name]));
-    const targets = skillRows(this.skills, names, home());
+    // Another machine's home is its own: its folders show in full.
+    const targets = skillRows(this.skills, names, this.machine ? null : home());
     return v_flex().gap(10).child(intro)
       .children(targets.map((tg) => v_flex().p(10).gap(6).rounded(8).border_1().border_color(t.border)
         .child(h_flex().gap(8).items_center()
@@ -168,7 +202,8 @@ export class Settings {
   }
 
   skillCell(t, target, cell) {
-    const key = `${target}/${cell.skill}`;
+    // One machine's actions are not another's: the key names the machine.
+    const key = `${this.machine ?? ""}|${target}/${cell.skill}`;
     const stateBadge = {
       installed: badge(t, "Installed", t.done),
       outdated: badge(t, "Outdated", t.ansi3),
@@ -201,7 +236,8 @@ export class Settings {
   }
 
   runSkill(cx, key, args) {
-    const done = this.actions.run(key, () => cli(args));
+    const on = this.machine;
+    const done = this.actions.run(key, () => cli(args, { on }));
     cx.spawn(async (cx) => {
       if (await done) this.skills = null;
       this.loadSkills(cx);
@@ -218,7 +254,8 @@ export class Settings {
     const limits = /** @type {any} */ (shared(LIMITS));
     const now = Date.now();
     const save = (next, cx) => { setShared(SETTINGS, next); cx.spawn(async () => fetchLimits()); };
-    const agents = listed(found, settings);
+    const elsewhere = signedInElsewhere(/** @type {any} */ (shared(MACHINE_LIMITS)) ?? {}, reachable());
+    const agents = listed(found, settings, elsewhere);
     return v_flex().gap(10)
       .child(note(t, "The sidebar shows how much of each plan limit is used, as the agents report it with " +
         "their own sign-in. The sign-in is only read, never renewed. An agent is on when it is signed in here."))
@@ -236,7 +273,7 @@ export class Settings {
             .child(programIcon(t, p, 18))
             .child(div().font_medium().child(p.name))
             .when(Boolean(report?.plan), (el) => el.child(badge(t, report.plan, t.muted)))
-            .when(!p.signed_in, (el) => el.child(badge(t, "Not signed in", t.dim)))
+            .when(!p.signed_in, (el) => el.child(badge(t, elsewhere.includes(p.key) ? "Signed in on another machine" : "Not signed in", t.dim)))
             .child(div().flex_1())
             .child(toggle(t, `limits-${p.key}`, on ? `Hide ${p.name} limits` : `Show ${p.name} limits`, on,
               (value, cx) => save(withChoice(raw, p.key, value, p.signed_in), cx))))

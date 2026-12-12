@@ -12,9 +12,10 @@
 
 `herdr-tools lsp ensure` печатает одну строку JSON `{"port": N, "token": "..."}` и выходит.
 Если демон не запущен, `ensure` запускает его отдельным процессом (detached) и ждёт, пока он
-начнёт слушать (до 10 с). Единственный экземпляр на пользователя: файл состояния
-`$XDG_STATE_HOME/herdr-tools/lspd.json` (по умолчанию `~/.local/state/herdr-tools/lspd.json`)
-с `{port, token, pid}`; живость проверяется подключением. `herdr-tools lsp stop` останавливает,
+начнёт слушать (до 10 с). Один экземпляр на пользователя и релиз: файл состояния
+`$XDG_STATE_HOME/herdr-tools/lspd-<версия>.json` (по умолчанию `~/.local/state/herdr-tools/lspd-<версия>.json`;
+herdr-tools задаёт `HERDR_TOOLS_LSPD_NAME`) с `{port, token, pid}`; живость проверяется подключением. `connect`
+печатает порт и токен работающего демона, не запуская нового; `serve` — сам демон (на другой машине — в терминале hc). `herdr-tools lsp stop` останавливает,
 `herdr-tools lsp status` печатает состояние серверов JSON. Без Node (пакет `node`) `ensure` выходит с кодом 3.
 
 Демон слушает только `127.0.0.1`. Подключение: `ws://127.0.0.1:<port>/?token=<token>`;

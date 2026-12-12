@@ -1,4 +1,4 @@
-.PHONY: all lint test types dist install herdr uninstall check check-linux herdr-check release publish sync-shared sync-upstream check-upstream
+.PHONY: all lint test types dist install herdr uninstall check check-linux herdr-check release publish sync-shared sync-upstream check-upstream measure-remote
 
 # Herdr's home: HERDR_APP_HOME when set, as for Herdr itself.
 HERDR_HOME ?= $(or $(HERDR_APP_HOME),$(HOME)/.config/herdr-app)
@@ -59,6 +59,10 @@ check-linux: dist
 
 uninstall:
 	"$(HOME)/.local/bin/herdr-tools" uninstall
+
+# What a machine from `hc machine ls` costs the mods: make measure-remote M=box [R=/path/to/repo]
+measure-remote:
+	node tools/measure-remote.mjs "$(M)" $(if $(R),"$(R)")
 
 herdr-check:
 	@for m in $(MODS); do herdr-app check "$(HERDR_HOME)/mods/$$m" || exit 1; done

@@ -11,7 +11,7 @@ import { Replies } from "./dialogs.js";
 import * as io from "./io.js";
 import { relative } from "./lib/paths.js";
 import { diagnosticCounts } from "./lib/status.js";
-import { PANEL, PANEL_BLOCK, spaceOf, workspaceOf, openFile } from "./context.js";
+import { FILES, PANEL, PANEL_BLOCK, spaceOf, workspaceOf, openFile } from "./context.js";
 import { icon, toolButton, textToggle, rangeText, severityColor } from "./widgets.js";
 import { fill, spinner } from "./ui.js";
 import { BLOCKS } from "./contracts.js";
@@ -35,29 +35,69 @@ export function panelShown() {
   return Boolean(panel && !panel.hidden && body?.active === PANEL_BLOCK);
 }
 
+
+// How long the Files panel waits before it asks again for a workspace whose machine was away or busy.
+const FOLLOW_RETRY = 5000;
+// How long a machine whose language servers cannot be reached (--via) rests before the panel asks again.
+const REFUSED_RETRY = 5 * 60_000;
 export class Panel {
   constructor(cx) {
     this.handle = cx.focus_handle();
     this.replies = new Replies();
     this.tab = localStorage.getItem("tab") ?? "files";
     this.explorer = new Explorer(this);
-    this.search = { query: InputState.new({ placeholder: "Search" }), include: InputState.new({ placeholder: "files to include, such as src/**" }), exclude: InputState.new({ placeholder: "files to exclude" }), caseSensitive: false, wholeWord: false, regex: false, filters: false, result: null, running: false, collapsed: new Set() };
+    this.search = { query: InputState.new({ placeholder: "Search" }), include: InputState.new({ placeholder: "files to include, such as src/**" }), exclude: InputState.new({ placeholder: "files to exclude" }), caseSensitive: false, wholeWord: false, regex: false, filters: false, result: null, running: false, waiting: false, collapsed: new Set() };
     for (const input of [this.search.query, this.search.include, this.search.exclude]) {
       input.on("change", (_e, cx) => this.scheduleSearch(cx));
       input.on("submit", (_e, cx) => { this.runSearch(cx); cx.notify(); });
     }
     this.references = null;
+    // Machine ("" here) -> path -> the diagnostics its language servers sent.
     this.diagnostics = new Map();
+    this.clients = new Map(); // machine ("" here) -> the LspClient that brings them
     this.lastPanel = /** @type {any} */ (shared(PANEL))?.stamp;
-    this.lsp = new LspClient((method, params, cx) => {
+    if (checking()) return;
+    this.clientFor(null, cx);
+  }
+
+  // clientFor makes the client of a machine's language servers for its
+  // diagnostics, once: this computer's at start, connected at once; another
+  // machine's when its workspace shows, connected only while a file of that
+  // machine is open (inUse), so showing a space there starts no daemon.
+  clientFor(machine, cx) {
+    const key = machine ?? "";
+    if (this.clients.has(key) || checking()) return;
+    const found = new Map();
+    this.diagnostics.set(key, found);
+    const client = new LspClient((method, params, cx) => {
       if (method === "diagnostics") {
-        if (params.items.length) this.diagnostics.set(params.path, params.items); else this.diagnostics.delete(params.path);
+        if (params.items.length) found.set(params.path, params.items); else found.delete(params.path);
         cx.notify();
       }
-    });
-    if (checking()) return;
-    this.lsp.start(cx);
-    this.lsp.ready().catch(() => { /* no daemon: no problems shown */ });
+    }, machine);
+    this.clients.set(key, client);
+    client.start(cx);
+    if (!machine) client.ready().catch(() => { /* no daemon: no problems shown */ });
+  }
+
+  // inUse connects the clients of machines with open files, making them when
+  // missing, and lets the others go: their daemon may then exit when idle.
+  inUse(cx) {
+    const files = /** @type {Record<string, any>} */ (shared(FILES) ?? {});
+    const open = new Set(Object.values(files).map((f) => f.machine ?? "").filter(Boolean));
+    for (const key of open) this.clientFor(key, cx);
+    for (const [key, client] of this.clients) {
+      if (!key) continue;
+      if (open.has(key)) {
+        // A machine that refused (--via) is asked again by the panel only after REFUSED_RETRY: it may be re-added over ssh.
+        const resting = client.refused && Date.now() - client.refusedAt < REFUSED_RETRY;
+        if (!client.wanted && !resting) client.ready().catch(() => { /* not there yet: Problems stay empty */ });
+      } else {
+        client.dispose();
+        this.clients.delete(key);
+        this.diagnostics.delete(key);
+      }
+    }
   }
 
   // follow keeps the panel on the shown space's workspace.
@@ -66,14 +106,25 @@ export class Panel {
     if (!space) return;
     const key = `${space.id}\0${space.machine ?? ""}`;
     if (this.followKey === key && !this.followAgain) return;
+    // Until the new space's workspace is known, the last one's tree is nobody's: a click there would act on the place left.
+    if (this.followKey !== key) this.explorer.leave();
     this.followKey = key;
     this.followAgain = false;
     cx.spawn(async (cx) => {
       try {
         const ws = await workspaceOf(space);
-        if (ws && this.followKey === key) this.explorer.show({ ...ws, space: space.id }, cx);
+        if (this.followKey !== key) return;
+        if (ws) this.explorer.show({ ...ws, space: space.id }, cx);
+        else this.explorer.unavailable(null); // a space without a folder
       } catch (e) {
-        this.explorer.error = String(e?.message ?? e);
+        if (this.followKey !== key) return;
+        this.explorer.unavailable(String(e?.message ?? e));
+        // A machine away or busy comes back: look again while this space stays
+        // focused. Only the newest wait asks: a space left and focused again starts one more.
+        const wait = (this.followWait = (this.followWait ?? 0) + 1);
+        cx.notify();
+        await cx.sleep(FOLLOW_RETRY);
+        if (this.followKey === key && wait === this.followWait) this.followAgain = true;
       }
       cx.notify();
     });
@@ -90,7 +141,7 @@ export class Panel {
       this.search.query.focus();
       if (this.search.query.value()) this.runSearch(cx);
     } else if (req.tab === "references") {
-      this.references = { title: req.title, symbol: req.symbol, space: req.space, root: req.root, locations: req.locations, collapsed: new Set() };
+      this.references = { title: req.title, symbol: req.symbol, space: req.space, machine: req.machine, root: req.root, locations: req.locations, collapsed: new Set() };
     } else if (req.tab === "files" && req.reveal) {
       this.explorer.reveal(req.reveal, cx);
     }
@@ -112,7 +163,8 @@ export class Panel {
     const s = this.search, ws = this.explorer.ws;
     const query = s.query.value();
     const gen = (this.searchGen = (this.searchGen ?? 0) + 1);
-    if (!query || !ws) { s.result = null; s.running = false; return; }
+    s.waiting = Boolean(query && !ws); // the workspace is being worked out: render runs it then
+    if (!query || !ws) { s.result = null; s.error = null; s.running = false; return; }
     s.running = true;
     s.error = null;
     cx.spawn(async (cx) => {
@@ -152,7 +204,7 @@ export class Panel {
         .child(div().flex_none().child(it.file.path.slice(it.file.path.lastIndexOf("/") + 1)))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(it.file.path.includes("/") ? it.file.path.slice(0, it.file.path.lastIndexOf("/")) : ""))
         .child(div().px(5).rounded(8).bg(t.raised).text_size(10.5).text_color(t.muted).child(String(it.file.matches.length)));
-    const summary = s.error ? s.error : s.running ? null : r ? (r.total ? `${r.total} result${r.total === 1 ? "" : "s"} in ${r.files.length} file${r.files.length === 1 ? "" : "s"}${r.truncated ? " (first results only: refine the search)" : ""}` : "No results.") : "";
+    const summary = s.error ? s.error : s.waiting ? this.explorer.why() : s.running ? null : r ? (r.total ? `${r.total} result${r.total === 1 ? "" : "s"} in ${r.files.length} file${r.files.length === 1 ? "" : "s"}${r.truncated ? " (first results only: refine the search)" : ""}` : "No results.") : "";
     return v_flex().size_full().min_h(0)
       .child(v_flex().flex_none().px(10).pt(8).pb(6).gap(6)
         .child(field("s-query", s.query, [toggle("caseSensitive", "Aa", "Match Case"), toggle("wholeWord", "ab", "Match Whole Word"), toggle("regex", ".*", "Use Regular Expression")]))
@@ -177,11 +229,18 @@ export class Panel {
 
   // --- problems and references ---
 
-  // problemCounts counts errors and warnings per file and folder under root.
-  problemCounts(root) {
+  // diagnosticsOf gives the diagnostics of a workspace's files, from the
+  // language servers of its machine: a folder here with the same path as one
+  // there has its own.
+  diagnosticsOf(ws) {
+    return (ws && this.diagnostics.get(ws.machine ?? "")) ?? new Map();
+  }
+
+  // problemCounts counts errors and warnings per file and folder of workspace ws.
+  problemCounts(ws) {
     const out = new Map();
-    for (const [path, items] of this.diagnostics) {
-      const rel = relative(root, path);
+    for (const [path, items] of this.diagnosticsOf(ws)) {
+      const rel = relative(ws.root, path);
       if (rel === null) continue;
       const { errors, warnings } = diagnosticCounts(items);
       if (!errors && !warnings) continue;
@@ -198,7 +257,7 @@ export class Panel {
   renderProblems(t) {
     const ws = this.explorer.ws;
     const items = [];
-    for (const [path, list] of [...this.diagnostics].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [path, list] of [...this.diagnosticsOf(ws)].sort(([a], [b]) => a.localeCompare(b))) {
       const rel = ws ? relative(ws.root, path) : null;
       if (rel === null) continue;
       const shown = list.filter((d) => d.severity <= 2);
@@ -206,7 +265,7 @@ export class Panel {
       items.push({ key: `f:${path}`, path, rel, count: shown.length });
       for (const [i, d] of shown.sort((a, b) => a.severity - b.severity || a.range.start.line - b.range.start.line).entries()) items.push({ key: `d:${path}:${i}`, path, d });
     }
-    if (!items.length) return div().p(14).text_size(12).text_color(t.dim).child(ws?.machine ? "Language servers run on this computer only." : "No problems have been detected in the open files.");
+    if (!items.length) return div().p(14).text_size(12).text_color(t.dim).child("No problems have been detected in the open files.");
     const row = (it) => it.d
       ? h_flex().h(ROW).pl(22).pr(8).gap(6).items_center().text_size(12)
         .child(icon(it.d.severity === 1 ? "error" : "alert", 12).text_color(severityColor(it.d.severity, t)))
@@ -225,6 +284,12 @@ export class Panel {
       }), "problems");
   }
 
+  // openReference shows a place of the results, which are of the machine they were asked on.
+  openReference(path, at) {
+    const { space, machine, root } = this.references;
+    openFile({ space, root, machine, path, line: at.line + 1, column: at.character + 1, preview: true });
+  }
+
   renderReferences(t) {
     const r = this.references;
     if (!r) return div().p(14).text_size(12).text_color(t.dim).child("Use Find All References (⇧F12) in the editor.");
@@ -232,7 +297,7 @@ export class Panel {
     for (const l of r.locations) (byPath.get(l.path) ?? byPath.set(l.path, []).get(l.path)).push(l);
     const items = [];
     for (const [path, list] of byPath) {
-      const rel = relative(r.root, path) ?? path;
+      const rel = (r.root && relative(r.root, path)) ?? path; // root null: its machine is away, not asked yet
       items.push({ key: `f:${path}`, path, rel, count: list.length });
       if (!r.collapsed.has(path)) list.forEach((l, i) => items.push({ key: `l:${path}:${i}`, path, l }));
     }
@@ -252,18 +317,21 @@ export class Panel {
           const it = items.find((x) => x.key === key);
           if (!it) return;
           if (!it.l) { if (r.collapsed.has(it.path)) r.collapsed.delete(it.path); else r.collapsed.add(it.path); cx.notify(); return; }
-          const at = it.l.range.start;
-          const space = spaceOf(r.space);
-          openFile({ space: r.space, root: r.root, machine: space?.machine ?? null, path: it.path, line: at.line + 1, column: at.character + 1, preview: true });
+          this.openReference(it.path, it.l.range.start);
         }), "refs"));
   }
 
   render(cx) {
     this.replies.poll();
     this.follow(cx);
+    this.inUse(cx);
     this.applyRequest(cx);
+    if (this.search.waiting && this.explorer.ws) this.runSearch(cx);
     const t = /** @type {Record<string, import("gpui-kit").Color>} */ (theme());
-    const problems = [...this.diagnostics.values()].reduce((n, l) => n + diagnosticCounts(l).errors, 0);
+    // The badge counts the errors of the workspace shown, as the list does.
+    const ws = this.explorer.ws;
+    const problems = [...this.diagnosticsOf(ws)].filter(([path]) => ws && relative(ws.root, path) !== null)
+      .reduce((n, [, l]) => n + diagnosticCounts(l).errors, 0);
     const tabs = TABS.filter(([id]) => id !== "references" || this.references);
     const tab = (id, label) => h_flex().id(`ptab-${id}`).h(26).px(8).gap(5).items_center().rounded(6).cursor_pointer().text_size(12)
       .when(this.tab === id, (el) => el.bg(t.selected).text_color(t.foreground)).when(this.tab !== id, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover)))
@@ -281,7 +349,7 @@ export class Panel {
   }
 
   close() {
-    this.lsp.dispose();
+    for (const client of this.clients.values()) client.dispose();
     for (const input of [this.search.query, this.search.include, this.search.exclude]) input.release();
   }
 }

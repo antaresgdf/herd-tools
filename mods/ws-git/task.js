@@ -9,7 +9,7 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { props, closeOverlay, theme, checking, knownAgents, shared } from "herdr";
-import { ws, wsJSON, json, failure, upOutcome, UP_TIMEOUT } from "./ws.js";
+import { ws, wsJSON, json, failure, failureOn, upOutcome, explain, UP_TIMEOUT } from "./ws.js";
 import { ModelEffort } from "./agents.js";
 import { showSpace } from "./space.js";
 import { button, spinner, note, field } from "./ui.js";
@@ -51,10 +51,10 @@ export class NewTask {
       try {
         const r = await ws(this.dir, ["ls", "--json"], { on: this.machine });
         const list = json(r);
-        if (list === null) this.error = failure(r);
+        if (list === null) this.error = failureOn(r, this.machine);
         else this.names = new Set(list.map((task) => task.task));
       } catch (e) {
-        this.error = e.message;
+        this.error = explain(e.message, this.machine);
       }
       cx.notify();
     });
@@ -67,12 +67,16 @@ export class NewTask {
         this.specs = specs;
         this.projectAgent = listing.agents?.task ?? null;
         // The project's agent comes first; else the default of Agents settings.
-        const { agents, selected } = taskAgents(known, shared(DISABLED), this.projectAgent?.agent ?? shared(DEFAULT));
+        const { agents, selected, missing } = taskAgents(known, shared(DISABLED), this.projectAgent?.agent ?? shared(DEFAULT));
         this.agents = agents;
         this.choose(selected);
+        // The default agent is not there to start: say so instead of a terminal without a word.
+        this.agentsNote = missing
+          ? `${known.find((a) => a.key === missing)?.name ?? missing} is not installed${this.machine ? ` on ${this.machine}` : ""}, or is turned off in Agents settings: the task starts a terminal unless you pick an agent.`
+          : null;
       } catch (e) {
         this.agents = [];
-        this.agentsError = `Could not check installed agents: ${e?.message ?? e}`;
+        this.agentsError = explain(`Could not check installed agents: ${e?.message ?? e}`, this.machine);
       }
       cx.notify();
     });
@@ -123,13 +127,13 @@ export class NewTask {
         const argv = await this.argv();
         const r = await ws(this.dir, ["up", "--json", ...(from ? ["--base", from] : []), name], { timeout: UP_TIMEOUT, on: this.machine });
         const { res, error } = upOutcome(r);
-        this.error = error;
+        this.error = error && explain(error, this.machine, `${error}\n${r.stderr}\n${r.stdout}`);
         if (res) {
           showSpace(res.task, res.dir, this.machine, argv);
           if (!error) this.close();
         }
       } catch (e) {
-        this.error = e.message;
+        this.error = explain(e.message, this.machine);
       }
       this.busy = null;
       cx.notify();
@@ -174,7 +178,8 @@ export class NewTask {
         .child(choice(null))
         .children((this.agents ?? []).map(choice))
         .when(this.agents === null, (el) => el.child(note(t, "Checking installed agents…", t.dim)))
-        .when(Boolean(this.agentsError), (el) => el.child(note(t, this.agentsError, t.blocked))))
+        .when(Boolean(this.agentsError), (el) => el.child(note(t, this.agentsError, t.blocked)))
+        .when(Boolean(this.agentsNote), (el) => el.child(note(t, this.agentsNote, t.dim))))
       .when(Boolean(this.agent), (el) => el.child(v_flex().gap(6).pb(6)
         .child(label(`${this.agents?.find((a) => a.key === this.agent)?.name ?? this.agent} in this task${this.agent === this.projectAgent?.agent ? " (the project's agent)" : ""}`))
         .child(this.fields.render(t, "ws-task-agent", this.spec()))))

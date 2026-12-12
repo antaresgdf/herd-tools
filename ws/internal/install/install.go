@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Options say what to install and how.
@@ -22,6 +23,12 @@ type Options struct {
 	// StopDaemon stops the language-server daemon of the release in use; nil stops it
 	// through that release's Node runtime.
 	StopDaemon func(ctx context.Context) error
+	// KeepNewer leaves a newer release in use: this one goes in beside it, for
+	// the mods of another computer that run it (install -on sends it so).
+	KeepNewer bool
+	// ArchiveSHA256 is the SHA-256 of the archive the release came from, kept in
+	// its folder (ArchiveFile): install -on sends a release rebuilt under the same version again.
+	ArchiveSHA256 string
 }
 
 // Install puts the release in opts.From in place. It works out everything
@@ -56,6 +63,19 @@ func Install(ctx context.Context, opts Options) error {
 	if err := validRelease(rel); err != nil {
 		return fmt.Errorf("nothing was changed: %w", err)
 	}
+	out := opts.Out
+	if out == nil {
+		out = io.Discard
+	}
+	if opts.KeepNewer && st.Version != "" {
+		if _, _, err := parseVersion(rel.Version); err != nil {
+			return fmt.Errorf("nothing was changed: %w", err)
+		}
+		// A release in use whose version does not parse (a "dev" build) is not newer.
+		if order, err := compareVersions(st.Version, rel.Version); err == nil && order > 0 {
+			return addBeside(p, st, rel, opts.From, opts.ArchiveSHA256, opts.Source, out)
+		}
+	}
 	var taken []string
 	for _, name := range links {
 		link := filepath.Join(p.BinDir, name)
@@ -65,6 +85,10 @@ func Install(ctx context.Context, opts Options) error {
 	}
 	if len(taken) > 0 {
 		return fmt.Errorf("nothing was changed:\n  %s", strings.Join(taken, "\n  "))
+	}
+	// The links go in last: a folder they cannot go in stops the install before it changes anything.
+	if err := writableDir(p.BinDir); err != nil {
+		return fmt.Errorf("nothing was changed: %w", err)
 	}
 
 	// The daemon of the release in use runs from its folder: stop it before that folder changes.
@@ -82,8 +106,11 @@ func Install(ctx context.Context, opts Options) error {
 	}
 	defer os.RemoveAll(run)
 
+	// A release without a source given keeps the recorded one only when it is
+	// the same release again (a rebuild): another release, or one another
+	// computer sends, does not take the source of the one it replaces.
 	source := opts.Source
-	if source == "" {
+	if source == "" && !opts.KeepNewer && st.Version == rel.Version {
 		source = st.Source
 	}
 	next := State{Version: rel.Version, Source: source, Previous: st.Previous, Profile: st.Profile}
@@ -94,8 +121,17 @@ func Install(ctx context.Context, opts Options) error {
 		next.Links = append(next.Links, filepath.Join(p.BinDir, name))
 	}
 
-	if err := placeRelease(p, run, rel.Version, opts.From); err != nil {
+	// The release keeps where it came from (SourceFile): its LSP packages come
+	// from there even beside a release of another source. A release another
+	// computer sends without an https source has none.
+	if err := placeRelease(p, run, rel.Version, opts.From, opts.ArchiveSHA256, source); err != nil {
 		return err
+	}
+	// Another computer's mods run it: it counts as used until they check it themselves.
+	if opts.KeepNewer {
+		if err := markUsed(p.version(rel.Version)); err != nil {
+			return err
+		}
 	}
 	if err := switchLink(filepath.Join("versions", rel.Version), p.Current()); err != nil {
 		return err
@@ -106,17 +142,10 @@ func Install(ctx context.Context, opts Options) error {
 		Profile: next.Profile, Links: union(st.Links, next.Links)}); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(p.BinDir, 0o755); err != nil {
-		return err
-	}
 	for _, link := range next.Links {
 		if err := switchLink(filepath.Join(p.Current(), "bin", filepath.Base(link)), link); err != nil {
 			return err
 		}
-	}
-	out := opts.Out
-	if out == nil {
-		out = io.Discard
 	}
 	// A link of an earlier install that this one does not make: git, once the computer has its own.
 	for _, link := range st.Links {
@@ -213,7 +242,7 @@ func validRelease(rel Release) error {
 
 // placeRelease puts the release folder at versions/<version>, replacing a
 // folder of the same version (a rebuilt development release).
-func placeRelease(p Paths, run, version, from string) error {
+func placeRelease(p Paths, run, version, from, archiveSHA, source string) error {
 	staged := filepath.Join(run, "release")
 	abs, err := filepath.Abs(from)
 	if err != nil {
@@ -231,23 +260,75 @@ func placeRelease(p Paths, run, version, from string) error {
 	if err := os.MkdirAll(p.versions(), 0o755); err != nil {
 		return err
 	}
+	if archiveSHA != "" {
+		if err := os.WriteFile(filepath.Join(staged, ArchiveFile), []byte(archiveSHA+"\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	if source != "" {
+		if err := os.WriteFile(filepath.Join(staged, SourceFile), []byte(source+"\n"), 0o644); err != nil {
+			return err
+		}
+	}
 	return replaceDir(staged, p.version(version), filepath.Join(run, "aside"))
 }
 
-// pruneVersions keeps the release in use and the one before it, and the LSP
-// packages they name.
+// pruneVersions keeps the release in use, the one before it and those a mod
+// checked within KeepUnused, and the LSP packages they name.
 func pruneVersions(p Paths, st State) error {
 	entries, err := os.ReadDir(p.versions())
 	if err != nil {
 		return err
 	}
+	since := time.Now().Add(-KeepUnused)
+	keep := []string{st.Version, st.Previous}
 	for _, e := range entries {
+		dir := filepath.Join(p.versions(), e.Name())
 		if e.Name() == st.Version || e.Name() == st.Previous {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(p.versions(), e.Name())); err != nil {
+		if usedSince(dir, since) {
+			keep = append(keep, e.Name())
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
 			return err
 		}
 	}
-	return pruneLSP(p, st.Version, st.Previous)
+	return pruneLSP(p, keep...)
+}
+
+// addBeside puts release rel in versions/ and leaves the newer one in use,
+// its links and the login PATH as they are.
+func addBeside(p Paths, st State, rel Release, from, archiveSHA, source string, out io.Writer) error {
+	run, err := newRunDir(p)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(run)
+	if err := placeRelease(p, run, rel.Version, from, archiveSHA, source); err != nil {
+		return err
+	}
+	if err := markUsed(p.version(rel.Version)); err != nil {
+		return err
+	}
+	if err := pruneVersions(p, st); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "herdr-tools %s installed in %s beside %s, which stays in use\n", rel.Version, p.version(rel.Version), st.Version)
+	return nil
+}
+
+// writableDir makes dir when it is missing and checks that files can go in it.
+func writableDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".herdr-tools-*")
+	if err != nil {
+		return fmt.Errorf("%s: links cannot go in: %w", dir, err)
+	}
+	name := f.Name()
+	_ = f.Close()
+	return os.Remove(name)
 }

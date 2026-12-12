@@ -47,10 +47,15 @@ func TestUninstallTakesTheDaemonStateAndLockToo(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(p.State, "lspd.log"), "x", 0o644)
+	unlock, err := LockWrites(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
 	if err := Uninstall(context.Background(), p, io.Discard, func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	for _, gone := range []string{p.State, p.lockPath()} {
+	for _, gone := range []string{p.State, p.lockPath(), p.writesLockPath()} {
 		if _, err := os.Stat(gone); !os.IsNotExist(err) {
 			t.Errorf("%s must go", gone)
 		}

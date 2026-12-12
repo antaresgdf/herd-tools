@@ -1,7 +1,9 @@
 // The mod's side of the language-server daemon (lspd/PROTOCOL.md): one
-// WebSocket per mod copy to the daemon of this computer, which runs the
-// language servers. herdr-tools lsp ensure starts it on first use; it is
-// shared by every copy. The Node runtime it needs and each server are LSP
+// WebSocket per mod copy to the daemon of a machine, which runs the language
+// servers. Here herdr-tools lsp ensure starts it on first use; it is shared
+// by every copy. Another machine's runs there, in a terminal of hc, and is
+// reached through a port forwarded on hc's ssh connection to it
+// (herdr-tools lsp remote -on, ws/internal/install/lsptunnel.go). The Node runtime it needs and each server are LSP
 // packages the person installs on demand (install()).
 //
 // The connection lives in one long task, started with start(cx) from a
@@ -10,18 +12,28 @@
 // from short-lived tasks, whose children Herdr may not run.
 import { checking } from "herdr";
 import { WebSocket } from "websocket";
-import { tool } from "./env.js";
+import { tool, toolArgv } from "./env.js";
+import { holdSlot } from "./machines.js";
 import { NOT_INSTALLED } from "./tools.js";
 
 // The LSP package of the Node runtime the daemon runs on (herdr-tools lsp ls).
 export const NODE_PACKAGE = "node";
+// herdr-tools lsp remote's exit code for a machine without an ssh connection
+// of hc (--via): asking again does not help, so a client asks again only when
+// a file asks it (ready()), and the Problems panel after a rest (panel.js).
+const NO_SSH = 5;
+// Its exit code for a machine without the release in use here: installed there again, then asked again.
+const RELEASE_GONE = 6;
 // How often a client whose daemon cannot start looks again: another copy may install what is missing.
 const MISSING_RETRY_MS = 60_000;
 
 export class LspClient {
   // onEvent(method, params, cx) receives the daemon's diagnostics and status.
-  constructor(onEvent) {
+  // machine: the machine whose daemon to use, null for this computer.
+  /** @param {(method: string, params: any, cx: any) => void} onEvent @param {string | null} [machine] */
+  constructor(onEvent, machine = null) {
     this.onEvent = onEvent;
+    this.machine = machine;
     this.socket = null;
     this.pending = new Map();
     this.nextId = 1;
@@ -35,6 +47,9 @@ export class LspClient {
     /** @type {string | null} the LSP package the daemon needs before it can start */
     this.missing = null;
     this.rescanDue = false; // send rescan once connected: a package came while away
+    /** @type {string | null} why the machine has no language servers to ask (--via): asked again only on ready() */
+    this.refused = null;
+    this.refusedAt = 0;
   }
 
   get connected() {
@@ -54,6 +69,14 @@ export class LspClient {
         } catch (e) {
           this.error = String(e?.message ?? e);
           for (const w of this.waiters.splice(0)) w.reject(new Error(this.error));
+          if (e?.final) {
+            // Remembered: the panel does not ask again by itself (refused); a file that asks does.
+            this.refused = this.error;
+            this.refusedAt = Date.now();
+            this.onEvent("disconnected", null, cx);
+            this.wanted = false;
+            continue;
+          }
           if (e?.missing) {
             // Wait for install(), or look again in a while: another copy may install it.
             this.missing = e.missing;
@@ -76,6 +99,7 @@ export class LspClient {
         pause = 1000;
         this.socket = socket;
         this.error = null;
+        this.refused = null;
         this.missing = null;
         for (const w of this.waiters.splice(0)) w.resolve();
         for (const [path, doc] of this.docs) this.send({ id: this.nextId++, method: "open", params: { path, ...doc } });
@@ -106,9 +130,20 @@ export class LspClient {
   }
 
   async connect() {
-    const r = await tool("herdr-tools", ["lsp", "ensure"], { timeout: 20000 });
-    if (r.code === NOT_INSTALLED) throw Object.assign(new Error("Language servers are not installed"), { missing: NODE_PACKAGE });
-    if (r.code !== 0) throw new Error(lastLine(r.stderr) || "herdr-tools lsp ensure failed");
+    // Another machine's daemon: started there and forwarded here by herdr-tools on this computer.
+    // herdr-tools here asks the machine with hc exec: one of the machine's
+    // slots, and nothing while Herdr reports it away (holdSlot).
+    const r = this.machine
+      ? await holdSlot(this.machine, () => tool("herdr-tools", ["lsp", "remote", "-on", /** @type {string} */ (this.machine)], { on: null, timeout: 60000 }))
+      : await tool("herdr-tools", ["lsp", "ensure"], { on: null, timeout: 20000 });
+    const where = this.machine ? ` on ${this.machine}` : "";
+    if (r.code === NOT_INSTALLED) throw Object.assign(new Error(`Language servers are not installed${where}`), { missing: NODE_PACKAGE });
+    if (this.machine && r.code === RELEASE_GONE) {
+      await toolArgv("herdr-tools", ["version"], this.machine, { recheck: true });
+      throw new Error(`herdr-tools was installed on ${this.machine} again`);
+    }
+    if (this.machine && r.code === NO_SSH) throw Object.assign(new Error(lastLine(r.stderr)?.replace(/^herdr-tools: /, "") || `No ssh connection to ${this.machine}`), { final: true });
+    if (r.code !== 0) throw new Error(lastLine(r.stderr) || `herdr-tools lsp ${this.machine ? "remote" : "ensure"} failed${where}`);
     const { port, token } = JSON.parse(r.stdout);
     return WebSocket.connect(`ws://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`);
   }
@@ -155,7 +190,7 @@ export class LspClient {
   // install installs an LSP package (the Node runtime first, when missing),
   // then connects, or has the daemon start the servers that were waiting for it.
   async install(pkg) {
-    await installPackage(pkg);
+    await installPackage(pkg, this.machine);
     if (this.socket) {
       this.notify("rescan", {});
       return;
@@ -207,10 +242,21 @@ export const SYMBOL_KIND = [, "file", "module", "namespace", "package", "class",
   "enum", "interface", "function", "variable", "constant", "string", "number", "boolean", "array", "object", "key", "null",
   "enum member", "struct", "event", "operator", "type parameter"];
 
-// installPackage installs one of herdr-tools' packages on this computer: a
-// language server (with the Node runtime, when missing) or the diagram renderer.
-export async function installPackage(pkg) {
-  const r = await tool("herdr-tools", ["lsp", "install", pkg], { timeout: 600_000 });
+// installPackage installs one of herdr-tools' packages on machine `on` (null: this computer): a
+// language server (with the Node runtime, when missing) or the diagram renderer. For a
+// machine herdr-tools here installs them there for the release the mods run there: the
+// machine fetches them, or, for a release here from a folder (make install), gets them
+// sent from it. A release gone there is installed again first.
+/** @param {string} pkg @param {string | null} [on] */
+export async function installPackage(pkg, on = null) {
+  const install = () => on
+    ? holdSlot(on, () => tool("herdr-tools", ["lsp", "install", "-on", on, pkg], { on: null, timeout: 600_000 }))
+    : tool("herdr-tools", ["lsp", "install", pkg], { on: null, timeout: 600_000 });
+  let r = await install();
+  if (on && r.code === RELEASE_GONE) {
+    await toolArgv("herdr-tools", ["version"], on, { recheck: true });
+    r = await install();
+  }
   if (r.code !== 0) throw new Error(lastLine(r.stderr)?.replace(/^herdr-tools: /, "") || `herdr-tools lsp install exited with code ${r.code}`);
 }
 

@@ -12,6 +12,7 @@
 //   "space"         dialog: New space; a git checkout becomes a monorepo project, a
 //                   folder of clones a multi-repo one, an empty folder a new project (space.js)
 //   "repos"         dialog: a project's repositories, ws check and its fixes (compose.js)
+//   "unlock"        dialog: the passphrase of an SSH key another machine's git waits for (unlock.js)
 //   "diff"          a tab of the space: one file's change, staged, unstaged or
 //                   of a commit, opened from the panel (difftab.js)
 import { View, div, svg } from "gpui-kit";
@@ -21,11 +22,13 @@ import {
   layout, shared, setShared, nextCommand, settings, notify,
 } from "herdr";
 import { Nav } from "./history.js";
-import { ws, wsCall, wsJSON, json, failure, upOutcome, UP_TIMEOUT } from "./ws.js";
+import { ws, wsCall, wsJSON, json, failure, failureOn, upOutcome, explain, UP_TIMEOUT } from "./ws.js";
 import { NewSpace, showSpace, openNewSpace } from "./space.js";
 import { NewTask } from "./task.js";
 import { newTaskDialog, openTaskDialog, reposDialog } from "./dialogs.js";
+import { Drafts } from "./drafts.js";
 import { Composition } from "./compose.js";
+import { UnlockKey, UNLOCKED } from "./unlock.js";
 import { DiffTab } from "./difftab.js";
 import { button, iconButton, checkbox, spinner, note, EDGE, LIST, ROW, BOX } from "./ui.js";
 import { BLOCKS, KEYS } from "./contracts.js";
@@ -100,6 +103,7 @@ export default class WsTasks extends View {
     else if (this.view === "space") this.screen = new NewSpace(this.handle);
     else if (this.view === "repos") this.screen = new Composition(this.handle, cx);
     else if (this.view === "task") this.screen = new NewTask(this.handle, cx);
+    else if (this.view === "unlock") this.screen = new UnlockKey(this.handle);
     else if (this.view === "diff") this.screen = new DiffTab(cx);
     else this.initUp(cx);
   }
@@ -175,12 +179,14 @@ export default class WsTasks extends View {
 
   initPanel(cx) {
     this.dir = null;
-    this.report = null; // last `ws status --json`
+    this.machine = null; // the machine dir is on, null for this computer
+    this.report = null; // the last `ws status --json` of dir on machine; null until it came for a new place
     this.error = null;
     this.outside = false; // the folder is in no ws project
-    this.candidate = null; // outside: {dir, report} of `ws init -dry-run`, what the folder could become
+    this.candidate = null; // outside: {dir, machine, report} of `ws init -dry-run`, what the folder could become
     this.busy = null;
     this.output = []; // {text, error} lines of the last fetch, pull or push
+    this.unlockedAt = /** @type {any} */ (shared(UNLOCKED))?.at ?? 0; // keys unlocked before this copy started are old
     this.nav = null; // the open screens, drawn instead of the repositories
     this.historyAt = /** @type {any} */ (shared(OPEN_HISTORY))?.at ?? 0; // requests before this copy started are old
     // Text fields of the screens; a state can only be made here, not in render.
@@ -188,52 +194,58 @@ export default class WsTasks extends View {
     commit.set_auto_grow(3, 10);
     // ⌘↵ commits; ↵ alone starts a new line.
     commit.on("submit", (e, cx) => { if (e.secondary) this.nav?.commitNow?.(cx); });
-    this.inputs = {
+    const inputs = {
       commit,
       tagName: InputState.new({ placeholder: "Tag name, such as v1.2.0" }),
       tagMessage: InputState.new({ placeholder: "Message (default: the tag name)" }),
       origin: InputState.new({ placeholder: "URL of origin, such as git@host:group/repo.git" }),
     };
-    for (const input of Object.values(this.inputs)) input.on("change", (_e, cx) => cx.notify());
+    for (const input of Object.values(inputs)) input.on("change", (_e, cx) => cx.notify());
+    this.drafts = new Drafts(inputs);
     if (checking()) return;
     cx.timer.every(REFRESH_MS, (cx) => {
-      if (window()?.visible && panelShown() && !this.busy && !this.nav) this.refresh(cx);
+      if (window()?.visible && panelShown() && !this.busy && !this.nav && !this.loading) this.refresh(cx);
     });
   }
 
   // openNav shows a first screen (Nav.log or Nav.repo) over the repositories.
   // It runs during render too: the screen redraws once its first load starts.
   openNav(first, cx) {
-    const dir = this.report.dir;
+    const dir = this.report.dir, on = this.machine;
     this.nav = new Nav({
-      dir, inTask: Boolean(this.report.task), inputs: this.inputs,
-      ws: (args, timeout) => wsJSON(dir, args, timeout ? { timeout } : {}),
-      call: (args, timeout) => wsCall(dir, args, { timeout }),
+      dir, machine: on, inTask: Boolean(this.report.task), drafts: this.drafts,
+      ws: (args, timeout) => wsJSON(dir, args, { on, timeout }),
+      call: (args, timeout) => wsCall(dir, args, { on, timeout }),
       close: (cx) => { this.nav = null; this.refresh(cx); },
     }, first, cx);
   }
 
   refresh(cx) {
-    const dir = this.dir;
-    if (!dir) return;
+    const dir = this.dir, on = this.machine;
+    if (!dir) {
+      this.loading = false;
+      return;
+    }
+    const here = () => dir === this.dir && on === this.machine; // the focus did not move on meanwhile
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await ws(dir, ["status", "--json"]);
-        if (dir !== this.dir) return; // the focus moved on meanwhile
+        const r = await ws(dir, ["status", "--json"], { on });
+        if (!here()) return;
         const out = json(r);
         const report = out !== null && Array.isArray(out.repos) ? out : null;
         this.report = report;
         this.outside = report === null && /not inside a ws project/.test(r.stderr);
         if (report || this.outside) this.error = null;
-        else this.error = out === null ? failure(r) : "ws printed an unknown status format: install the herdr-tools release these mods came with";
+        else this.error = out === null ? failureOn(r, on) : "ws printed an unknown status format: install the herdr-tools release these mods came with";
         // Scan a folder outside a project once: what it could become does not change every refresh.
-        if (this.outside && this.candidate?.dir !== dir) {
-          const scan = await ws(dir, ["init", "-dry-run", "-json"]);
-          if (dir !== this.dir) return;
-          this.candidate = { dir, report: scan.code === 0 ? json(scan) : null };
+        if (this.outside && (this.candidate?.dir !== dir || this.candidate?.machine !== on)) {
+          const scan = await ws(dir, ["init", "-dry-run", "-json"], { on });
+          if (!here()) return;
+          this.candidate = { dir, machine: on, report: scan.code === 0 ? json(scan) : null };
         }
       } catch (e) {
+        if (!here()) return;
         this.error = e.message;
       }
       this.loading = false;
@@ -242,9 +254,9 @@ export default class WsTasks extends View {
   }
 
   // renderOutside says what the folder outside a project could become and offers it.
-  // The panel reads ws on this computer, so the dialog works here too.
   renderOutside(t) {
-    const r = this.candidate?.dir === this.dir ? this.candidate.report : null;
+    const c = this.candidate;
+    const r = c?.dir === this.dir && c?.machine === this.machine ? c.report : null;
     const offer = r?.kind === "repo" && r.mono ? ["This git checkout is not a ws project yet. As a monorepo project, each task gets its own worktree of it.", r.dir]
       : r?.kind === "repos" ? ["This folder holds git clones and is not a ws project yet. As a multi-repo project, each task gets a worktree of every clone.", r.dir]
       : r?.kind === "folder" ? ["This folder is not a ws project. A new project can start here: a monorepo or a multi-repo one.", r.dir]
@@ -255,21 +267,32 @@ export default class WsTasks extends View {
     return v_flex().px(EDGE).gap(8)
       .child(note(t, text, t.dim))
       .when(Boolean(offer), (el) => el.child(h_flex().child(button(t, "ws-make-project", "Make it a ws project…",
-        () => openNewSpace({ dir: offer[1], machine: null, create: false }), { kind: "primary" }))));
+        () => openNewSpace({ dir: offer[1], machine: c.machine, create: false }), { kind: "primary" }))));
   }
 
   op(name, cx) {
     if (this.busy || !this.report) return;
     this.busy = `ws ${name}…`;
     this.output = [];
+    const on = this.machine, dir = this.report.dir, from = this.dir;
     cx.spawn(async (cx) => {
+      let output;
       try {
-        const r = await ws(this.report.dir, [name], { timeout: NET_TIMEOUT });
+        const r = await ws(dir, [name], { on, timeout: NET_TIMEOUT, again: { dir, op: name } });
         // ws prints "<repo>: error: …" for a repository that failed.
-        this.output = r.stdout.trim().split("\n").filter(Boolean).map((text) => ({ text, error: /^[^:]+: error: /.test(text) }));
-        if (r.code !== 0) this.output.push({ text: failure(r), error: true });
+        output = r.stdout.trim().split("\n").filter(Boolean).map((text) => ({ text, error: /^[^:]+: error: /.test(text) }));
+        if (r.code !== 0) output.push({ text: failureOn(r, on), error: true });
+        else if (output.some((l) => l.error)) {
+          // Some repositories failed: one line says where, and how git there signs in when that failed.
+          output.push({ text: explain("some repositories failed.", on, `${r.stdout}\n${r.stderr}`), error: true });
+        }
       } catch (e) {
-        this.output = [{ text: e.message, error: true }];
+        output = [{ text: explain(e.message, on), error: true }];
+      }
+      // The panel shows another place now: the lines are not that place's. A failure is still said.
+      if (from === this.dir && on === this.machine) this.output = output;
+      else if (output.some((l) => l.error)) {
+        notify({ title: `ws ${name} in ${[on, dir].filter(Boolean).join(":")}`, body: output.filter((l) => l.error).map((l) => l.text).join("\n"), level: "error" });
       }
       this.busy = null;
       this.refresh(cx);
@@ -283,8 +306,14 @@ export default class WsTasks extends View {
     const keep = Boolean(f?.pane && !f.terminal && f.space === this.space && this.dir);
     this.space = f?.space ?? null;
     const dir = keep ? this.dir : contextDir();
-    if (dir !== this.dir && !checking()) {
+    const machine = keep ? this.machine : focusedMachine();
+    if ((dir !== this.dir || machine !== this.machine) && !checking()) {
       this.dir = dir;
+      this.machine = machine;
+      // The last place's report goes at once: its buttons would act on one place under the other's name.
+      this.report = null;
+      this.outside = false;
+      this.error = null;
       this.output = [];
       this.nav = null;
       this.refresh(cx);
@@ -293,6 +322,13 @@ export default class WsTasks extends View {
     if (request && request.at !== this.historyAt && this.report) {
       this.historyAt = request.at;
       this.openNav(Nav.log(Boolean(this.report.task)), cx);
+    }
+    // The key this panel's run waited for is unlocked: the run again, where it is still shown.
+    const unlocked = /** @type {any} */ (shared(UNLOCKED));
+    if (unlocked && unlocked.at !== this.unlockedAt && !this.busy) {
+      this.unlockedAt = unlocked.at;
+      const again = unlocked.again;
+      if (again && unlocked.machine === this.machine && again.dir === this.report?.dir) this.op(again.op, cx);
     }
     if (this.nav) return this.nav.render(cx);
     const t = /** @type {Record<string, import("gpui-kit").Color>} */ (theme());
@@ -304,7 +340,8 @@ export default class WsTasks extends View {
     // The header is the one of Herdr's Files and Changes panels: 32px, the
     // name on the left, where it is on the right; then our icon buttons, whose
     // glyphs end EDGE from the panel's edge.
-    const where = r ? (r.task ? `task ${r.task}` : "main checkouts") : dir?.split("/").pop() ?? "";
+    const what = r ? (r.task ? `task ${r.task}` : "main checkouts") : dir?.split("/").pop() ?? "";
+    const where = [this.machine, what].filter(Boolean).join(" · ");
     return v_flex().id("ws-panel").size_full().bg(t.surface).text_color(t.foreground)
       .child(h_flex().h(32).flex_none().pl(EDGE).pr(EDGE - 6).gap(8).items_center().text_size(12.5)
         .child(div().flex_none().font_medium().child(r ? r.project : "Repos"))
@@ -312,9 +349,9 @@ export default class WsTasks extends View {
         .when(this.loading || busy, (el) => el.child(spinner(t)))
         .when(Boolean(r), (el) => el
           .child(iconButton(t, "ws-refresh", "↻", "Refresh", (_e, cx) => this.refresh(cx), { disabled: this.loading }))
-          .child(iconButton(t, "ws-open", "mods/workspace-chrome/plus.svg", "Open or create a task…", () => openOverlay(openTaskDialog({ dir: r.dir, machine: focusedMachine() }))))
-          .when(Boolean(r.task), (el) => el.child(iconButton(t, "ws-remove", "mods/workspace-chrome/x.svg", `Remove task ${r.task}…`, () => openOverlay(openTaskDialog({ dir: r.dir, machine: focusedMachine(), remove: r.task })))))))
-      .when(!r && !this.outside && !this.error, (el) => el.child(div().px(EDGE).child(note(t, "Reading the repositories…", t.dim))))
+          .child(iconButton(t, "ws-open", "mods/workspace-chrome/plus.svg", "Open or create a task…", () => openOverlay(openTaskDialog({ dir: r.dir, machine: this.machine }))))
+          .when(Boolean(r.task), (el) => el.child(iconButton(t, "ws-remove", "mods/workspace-chrome/x.svg", `Remove task ${r.task}…`, () => openOverlay(openTaskDialog({ dir: r.dir, machine: this.machine, remove: r.task })))))))
+      .when(!r && !this.outside && !this.error, (el) => el.child(div().px(EDGE).child(note(t, dir ? "Reading the repositories…" : "Focus a terminal in a ws project or a task root.", t.dim))))
       .when(Boolean(r), (el) => el.child(h_flex().flex_none().px(BOX).pt(2).pb(6).gap(6)
         .child(button(t, "ws-history", "History", (_e, cx) => this.openNav(Nav.log(Boolean(r.task)), cx), { tooltip: "Commits of every repository by time" }))
         .child(div().flex_1())
@@ -381,7 +418,7 @@ export default class WsTasks extends View {
       try {
         const r = await ws(this.dir, ["ls", "--json"], { on: this.machine });
         const list = json(r);
-        if (list === null) this.error = failure(r);
+        if (list === null) this.error = failureOn(r, this.machine);
         else this.tasks = list;
       } catch (e) {
         this.error = e.message;
@@ -399,7 +436,7 @@ export default class WsTasks extends View {
       try {
         const r = await ws(this.dir, ["up", "--json", name], { timeout: UP_TIMEOUT, on: this.machine });
         const { res, error } = upOutcome(r);
-        this.error = error;
+        this.error = error && explain(error, this.machine, `${error}\n${r.stderr}\n${r.stdout}`);
         if (res) {
           // A failed setup keeps the worktrees: show the space and say what failed.
           showSpace(res.task, res.dir, this.machine);
@@ -425,7 +462,7 @@ export default class WsTasks extends View {
       try {
         const r = await ws(this.dir, ["rm", "--dry-run", "--json", name], { on: this.machine });
         const check = json(r);
-        if (check === null || !Array.isArray(check.problems)) removing.error = failure(r);
+        if (check === null || !Array.isArray(check.problems)) removing.error = failureOn(r, this.machine);
         else removing.check = check;
       } catch (e) {
         removing.error = e.message;
@@ -452,7 +489,7 @@ export default class WsTasks extends View {
         const r = await ws(check.root, args, { timeout: NET_TIMEOUT, on: this.machine });
         const res = json(r);
         if (res === null || !Array.isArray(res.problems)) {
-          removing.error = failure(r);
+          removing.error = failureOn(r, this.machine);
         } else if (!res.removed) {
           // Something changed since the check: show the new problems.
           removing.check = res;
@@ -485,7 +522,7 @@ export default class WsTasks extends View {
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(15).font_semibold().child("Open task"))
         .child(div().text_size(11).text_color(t.dim).child("Esc")))
-      .when(Boolean(this.dir), (el) => el.child(div().pt(4).text_size(11.5).text_color(t.dim).child(this.dir)))
+      .when(Boolean(this.dir), (el) => el.child(div().pt(4).text_size(11.5).text_color(t.dim).child(this.machine ? `${this.dir} on ${this.machine}` : this.dir)))
       .child(label("New or existing task, such as ABC-123"))
       .child(Input.new(this.input).h(36).px(10).rounded(9).border_1().border_color(t.accent)
         .bg(t.background).text_size(12.8).text_color(t.foreground))

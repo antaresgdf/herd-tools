@@ -61,6 +61,16 @@ function connectInfo(state) {
   return { port: state.port, token: state.token };
 }
 
+/**
+ * connect gives the running daemon's port and token, or {running: false}: it
+ * starts none. On another machine the daemon runs in a terminal of hc (a
+ * process started by hc exec ends with it), and the mod asks this first.
+ */
+export async function connect(paths) {
+  const state = await liveState(paths.state);
+  return state ? { running: true, ...connectInfo(state) } : { running: false };
+}
+
 export async function status(paths) {
   const state = await liveState(paths.state);
   if (!state) return { running: false };

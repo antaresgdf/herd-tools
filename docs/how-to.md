@@ -145,15 +145,21 @@ Move the task folders (`shop.tasks/`) together with the project.
 
 ## Work on another machine
 
-Open a space on a machine from `hc machine ls`. The mods install the same release there: the archive is checked
-by SHA-256 here and there and sent through `hc`. To install by hand:
+Open a space on a machine from `hc machine ls`. The mods install the release in use here there: the archive is
+checked by SHA-256 here and there and sent through `hc`. They run it there by its version, beside the releases of
+other computers that use the machine. To install, check or remove by hand:
 
 ```sh
 herdr-tools install -on build-box
+herdr-tools doctor -on build-box
+herdr-tools uninstall -on build-box -version 0.6.0   # one release no one uses
 ```
 
-`ws`, the Repos panel, the editor, the tree and search work on that machine. Language servers run only on this
-computer, so code navigation is not there.
+On Linux the machine needs its own git (`apt install git`): the release brings git to a Mac only.
+
+`ws`, the Repos panel, the editor, the tree, search and the language servers work on that machine. The language
+servers run there and are reached through a port forwarded on hc's ssh connection; a machine reached with `--via`
+has none.
 
 ## Install a language server
 

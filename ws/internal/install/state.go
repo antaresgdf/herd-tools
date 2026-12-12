@@ -46,10 +46,20 @@ func writeState(p Paths, s State) error {
 // uninstall and LSP package installs. The lock file sits beside the data
 // folder, so a refused install leaves no data folder behind.
 func lock(p Paths) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(p.Data), 0o755); err != nil {
+	return lockFile(p.lockPath())
+}
+
+// LockWrites serializes the writes of herdr-tools fs write (fsops.Lock).
+func LockWrites(p Paths) (func(), error) {
+	return lockFile(p.writesLockPath())
+}
+
+// lockFile holds an exclusive lock on the file at path until the returned func runs.
+func lockFile(path string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(p.lockPath(), os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}

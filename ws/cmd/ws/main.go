@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"herdr-tools/ws/internal/change"
+	"herdr-tools/ws/internal/gitssh"
 	"herdr-tools/ws/internal/gitx"
 	"herdr-tools/ws/internal/history"
 	"herdr-tools/ws/internal/ops"
@@ -98,6 +99,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return 0
+	}
+	// git starts this one for ws (gitssh.Env); usage does not name it.
+	if args[0] == gitssh.Command {
+		return gitssh.Run(ctx, args[1:], gitssh.SignLimit, os.Stdin, stdout, stderr)
 	}
 	c := &cli{ctx: ctx, dir: dir, stdout: stdout, stderr: stderr}
 	commands := map[string]func([]string) error{

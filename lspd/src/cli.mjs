@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// The daemon's CLI, run by herdr-tools lsp: ensure | stop | status | serve (internal, run by ensure).
-import { ensure, status, stop } from './control.mjs';
+// The daemon's CLI, run by herdr-tools lsp: ensure | connect | stop | status | serve
+// (serve: the daemon itself, run by ensure, or in a terminal of hc on another machine).
+import { connect, ensure, status, stop } from './control.mjs';
 import { startDaemon } from './daemon.mjs';
 import { createFileLogger } from './log.mjs';
 import { statePaths } from './paths.mjs';
 import { loadServers } from './registry.mjs';
 import { removeStateOf, writeStateAtomic } from './statefile.mjs';
 
-const USAGE = 'usage: herdr-tools lsp ensure | stop | status';
+const USAGE = 'usage: herdr-tools lsp ensure | connect | stop | status | serve';
 
 async function serve(paths) {
   const log = createFileLogger(paths.log);
@@ -43,6 +44,8 @@ async function main([command, ...rest]) {
   switch (command) {
     case 'ensure':
       return print(await ensure(paths));
+    case 'connect':
+      return print(await connect(paths));
     case 'stop':
       return print(await stop(paths));
     case 'status':

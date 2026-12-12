@@ -75,8 +75,9 @@ and its own space with an agent in it.
   Mac has no git of its own.
 - The CLIs come from GitHub Releases: a computer without access to github.com
   can install from a dist folder (`make install` in a checkout).
-- Language servers run on this computer only; a remote space gets editing, the
-  tree and search.
+- A space on another machine (ssh) gets its language servers there, through a port
+  forwarded on hc's ssh connection; one reached with `--via` gets editing, the tree
+  and search.
 
 ## Done when
 

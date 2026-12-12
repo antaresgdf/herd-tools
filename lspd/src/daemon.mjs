@@ -104,6 +104,7 @@ export async function startDaemon({
     }, idleExitMs) : null;
   };
 
+  const tokenId = crypto.createHash('sha256').update(token).digest('hex').slice(0, 16);
   const tokenOk = (url) => {
     const given = Buffer.from(url.searchParams.get('token') ?? '');
     const expected = Buffer.from(token);
@@ -116,6 +117,10 @@ export async function startDaemon({
       res.writeHead(code, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     };
+    // Who answers, without the token: its SHA-256 prefix. herdr-tools lsp remote
+    // tells which of hc's ssh connections reaches this daemon by it, and sends
+    // the token to none that does not.
+    if (req.method === 'GET' && url.pathname === '/id') return reply(200, { id: tokenId });
     if (!tokenOk(url)) return reply(401, { error: 'unauthorized' });
     if (req.method === 'GET' && url.pathname === '/health') return reply(200, { pid: process.pid });
     if (req.method === 'GET' && url.pathname === '/status') return reply(200, status());

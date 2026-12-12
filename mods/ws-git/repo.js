@@ -4,10 +4,11 @@
 // changed. Anything that loses work asks first, naming what it loses.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { shared } from "herdr";
+import { knownAgents, shared } from "herdr";
 import { button, iconButton, checkbox, field, textarea, spinner, note, age, fullDate, plural, statusColor, split, LIST, ROW, BOX } from "./ui.js";
 // catalog.js comes from herdr-agents on install: the default agent writes messages when the project chooses none.
 import { DEFAULT } from "./catalog.js";
+import { commitAgent, explain } from "./ws.js";
 import { openDiff } from "./difftab.js";
 
 const NET_TIMEOUT = 300_000; // push and delete on origin, set origin (ls-remote and fetch)
@@ -65,15 +66,17 @@ export function renderChanges(nav, s, t) {
   // run puts -r REPO after the command name: ws stage -r REPO -- PATH.
   const run = (label, args, cx, opts = {}) => nav.act(p, label, [args[0], "-r", repo, ...args.slice(1)], cx, opts);
   const conflicts = files.filter(conflict), inIndex = files.filter(staged), inWorktree = files.filter(unstaged);
-  const open = (f, isStaged) => () => openDiff({ dir: nav.dir, repo, path: f.path, staged: isStaged });
+  const open = (f, isStaged) => () => openDiff({ machine: nav.machine, dir: nav.dir, repo, path: f.path, staged: isStaged });
   const askDiscard = (list) => { p.confirm = { paths: list.map((f) => f.path), untracked: list.filter((f) => f.worktree === "?").map((f) => f.path) }; };
-  const message = nav.inputs.commit.value().trim();
+  const draft = nav.draft(repo);
+  const message = draft.value("commit").trim();
   const why = inIndex.length === 0 ? "Stage the files to commit first" : !message ? "Write a commit message" : conflicts.length ? "Resolve the conflicts first" : "";
   const commit = (cx) => {
     if (why || p.busy) return;
-    run("Committing…", ["commit", "-m", nav.inputs.commit.value().replace(/\s+$/, "")], cx, {
+    const text = draft.value("commit");
+    run("Committing…", ["commit", "-m", text.replace(/\s+$/, "")], cx, {
       also: [s.parts.history], done: () => {
-        nav.inputs.commit.set_value("");
+        if (draft.value("commit") === text) draft.set("commit", ""); // not one typed meanwhile
         if (p.generate) Object.assign(p.generate, { previous: null, by: null, error: null });
       },
     });
@@ -129,21 +132,27 @@ function shape(text) {
 function commitBox(nav, s, t, { staged, why, commit }) {
   const p = s.parts.changes;
   const g = p.generate ?? (p.generate = { busy: false, run: 0, error: null, previous: null });
-  const { subject, blank } = shape(nav.inputs.commit.value());
+  const draft = nav.draft(s.repo);
+  const { subject, blank } = shape(draft.value("commit"));
   const generate = (cx) => {
     const run = ++g.run;
     g.busy = true;
     g.error = null;
     cx.notify();
-    const hint = nav.inputs.commit.value().trim();
-    const fallback = /** @type {string | null} */ (shared(DEFAULT));
+    const hint = draft.value("commit").trim();
+    const preferred = /** @type {string | null} */ (shared(DEFAULT));
     cx.spawn(async (cx) => {
       try {
+        // The agent runs where the repository is: the default agent counts only when it is installed there.
+        const known = nav.machine && preferred
+          ? await knownAgents({ on: nav.machine }).catch((e) => { throw new Error(explain(`Could not check its agents: ${e?.message ?? e}`, nav.machine)); })
+          : null;
+        const fallback = commitAgent(known, preferred);
         const res = await nav.ws(["message", "-json", "-r", s.repo, ...(hint ? ["-hint", hint] : []),
           ...(fallback ? ["-default-agent", fallback] : [])], GENERATE_TIMEOUT);
         if (run !== g.run) return; // cancelled, or asked again
-        g.previous = nav.inputs.commit.value();
-        nav.inputs.commit.set_value(res.message);
+        g.previous = draft.value("commit");
+        draft.set("commit", res.message);
         g.by = [res.profile.agent, res.profile.model, res.profile.effort].filter(Boolean).join(" · ");
       } catch (e) {
         if (run === g.run) g.error = e.message;
@@ -172,7 +181,7 @@ function commitBox(nav, s, t, { staged, why, commit }) {
         .child(div().text_size(11.5).text_color(t.working).child("Writing…"))
         .child(button(t, "ws-commit-generate-cancel", "Cancel", () => { g.run++; g.busy = false; })))
       .when(g.previous !== null && !g.busy, (el) => el.child(button(t, "ws-commit-generate-undo", "Undo", () => {
-        nav.inputs.commit.set_value(g.previous ?? "");
+        draft.set("commit", g.previous ?? "");
         g.previous = null;
         g.by = null;
       }, { tooltip: "Put back the text from before ✦ Generate" })))
@@ -259,7 +268,8 @@ export function renderBranches(nav, s, t) {
 // shown part, so its progress and errors show there.
 export function tagForm(nav, s, t, rev, onDone) {
   const p = nav.part(nav.top());
-  const name = nav.inputs.tagName.value().trim();
+  const draft = nav.draft(s.repo);
+  const name = draft.value("tagName").trim();
   const repoScreen = nav.stack.find((x) => x.kind === "repo" && x.repo === s.repo);
   const also = repoScreen ? [repoScreen.parts.tags, repoScreen.parts.history] : [];
   return v_flex().gap(6).p(BOX).rounded(8).border_1().border_color(t.border)
@@ -270,10 +280,10 @@ export function tagForm(nav, s, t, rev, onDone) {
     .child(h_flex().gap(8).justify_end()
       .child(button(t, "ws-tag-cancel", "Cancel", () => onDone()))
       .child(button(t, "ws-tag-create", "Create tag", (_e, cx) => {
-        const message = nav.inputs.tagMessage.value().trim() || name;
+        const message = draft.value("tagMessage").trim() || name;
         nav.act(p, `Tagging ${name}…`, ["tag", "-r", s.repo, "-m", message, "--", name, rev], cx, {
           also,
-          done: () => { nav.inputs.tagName.set_value(""); nav.inputs.tagMessage.set_value(""); onDone(); },
+          done: () => { draft.set("tagName", ""); draft.set("tagMessage", ""); onDone(); },
         });
       }, { kind: "primary", disabled: !name || Boolean(p.busy), tooltip: name ? undefined : "Name the tag" })));
 }

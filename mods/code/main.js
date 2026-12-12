@@ -8,7 +8,7 @@
 // Language features come from the language-server daemon (lspd), on this computer.
 import { View } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { props, theme, settings, checking, run, nextCommand, focused, panes, openOverlay, shared, setShared, layout } from "herdr";
+import { props, theme, settings, checking, run, nextCommand, focused, panes, openOverlay, shared, setShared, layout, notify } from "herdr";
 import { Panel, panelShown } from "./panel.js";
 import { FileView } from "./editor.js";
 import { Picker } from "./picker.js";
@@ -64,7 +64,14 @@ class Button {
     else if (command === "problems") showPanel("problems");
     else if (command === "quickOpen" || command === "symbols") {
       const space = spaceOf(focused()?.space);
-      const ws = space && await workspaceOf(space);
+      let ws;
+      try {
+        ws = space && await workspaceOf(space);
+      } catch (e) {
+        // A machine away or busy: say so instead of opening nothing.
+        notify({ title: command === "symbols" ? "Symbols" : "Quick Open", body: String(e?.message ?? e), level: "warning" });
+        return;
+      }
       if (!ws) return;
       openOverlay({ mod: MODS.code, kind: "dialog", width: 640, height: 440,
         props: { view: "picker", prefix: command === "symbols" ? "#" : "", space: space.id, machine: ws.machine, root: ws.root, path: null, lsp: false } });

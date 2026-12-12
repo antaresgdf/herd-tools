@@ -8,6 +8,9 @@ agents (Claude Code, Codex, OpenCode), an activity dashboard. The `herdr-agents`
 ## What you see
 
 - **Agents settings** — the gear in the Agents header (the `herdr-ws` sidebar) or "Agents settings…" in the palette.
+  When Herdr reaches other machines, the *Agents* and *Skills* tabs have a row of machines: *Installed* and the
+  skills are that machine's own (its `herdr-agents` reads and writes its home); the switches and the star apply to
+  every machine.
   - *Agents*: agents from Herdr's `knownAgents()`, installed ones first. The switch removes an agent from the
     **+** menu on all machines. The star makes an agent the default one: first in the menu, on key 1.
     An agent that is turned off stops being the default.
@@ -24,6 +27,11 @@ agents (Claude Code, Codex, OpenCode), an activity dashboard. The `herdr-agents`
     the agent follows its sign-in again.
 - **Limits block** under the agent list: a row per window — name, bar, percentage and when the window resets
   (`17:20` today, `Sun 07:00` in the coming days, `Dec 17` later). The provider's icon is on its first row.
+  Other machines Herdr reaches are asked too, with their own `herdr-agents` and sign-ins, on the same schedule and
+  waits, for the providers turned on here (Usage settings list one signed in only on a machine, to turn it on);
+  a machine's report it has not renewed for three intervals is not shown: an account that shows already (here or from another machine; Claude Code and Codex name their account)
+  shows once, another one gets rows named "Claude Code · vps". A sign-in that names no account (OpenCode) shows
+  per machine.
   - Folded (default): the session window (`5h`) and the fullest weekly one (`7d` or `7d Fable`). Another window
     (weekly per model, Extra) gets a row when the provider marks it active or not `normal`, or when it is 70% full
     or more.
@@ -60,7 +68,8 @@ agents (Claude Code, Codex, OpenCode), an activity dashboard. The `herdr-agents`
   `agents.limits` and survives a Herdr restart; only reports in the old format are asked again at once. The agents
   found are kept in shared `agents.limits.found` and looked for again every 5 minutes, on **Refresh now** and when
   *Usage* opens.
-- **Tokens**: `herdr-agents tokens` reads `~/.claude/projects/**/*.jsonl` and `~/.codex/{sessions,archived_sessions}`.
+- **Tokens**: `herdr-agents tokens` reads `~/.claude/projects/**/*.jsonl` and `~/.codex/{sessions,archived_sessions}`,
+  here and, through `hc`, on every machine Herdr reaches; a folder there is named `vps:/home/me/shop`.
   The cache (`~/Library/Caches/herdr-agents/tokens.gob`) remembers how far each file was read: the next pass reads
   only what was appended. A Claude answer copied into another transcript on resume counts once. For Codex the
   growth of `total_token_usage` counts; the event's time and total give it an id, so an answer copied into

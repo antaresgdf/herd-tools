@@ -10,8 +10,10 @@ Positions everywhere: line and character from zero, the character in UTF-16 (the
 
 `herdr-tools lsp ensure` prints one JSON line `{"port": N, "token": "..."}` and exits.
 If the daemon is not running, `ensure` starts it as a separate (detached) process and waits until it listens
-(up to 10 s). One instance per user: the state file `$XDG_STATE_HOME/herdr-tools/lspd.json` (by default
-`~/.local/state/herdr-tools/lspd.json`) with `{port, token, pid}`; liveness is checked by connecting.
+(up to 10 s). One instance per user and release: the state file `$XDG_STATE_HOME/herdr-tools/lspd-<version>.json`
+(by default `~/.local/state/herdr-tools/lspd-<version>.json`; herdr-tools sets `HERDR_TOOLS_LSPD_NAME`) with
+`{port, token, pid}`; liveness is checked by connecting. `connect` prints the running daemon's port and token
+without starting one; `serve` is the daemon itself (on another machine it runs in a terminal of hc).
 `herdr-tools lsp stop` stops it, `herdr-tools lsp status` prints the servers' state as JSON. Without Node
 (the `node` package) `ensure` exits with code 3.
 

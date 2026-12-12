@@ -88,13 +88,25 @@ replace a key you already bound to something else without asking you.
 
 ## How it works
 
-- Files are read and written through `exec` (the same on this computer and on other machines), except writes
-  here: `writeTextFile` writes atomically and only if the file has not changed since it was read. On another
-  machine the write goes through `hc file write`, after a check that the file has not changed.
+- Files here are read through `exec` and written with `writeTextFile`, atomically and only if the file has not
+  changed since it was read. On another machine `herdr-tools fs` does both there: `fs read` gives the text and its
+  stamp (size, modification time, inode and change time), `fs write -expect STAMP` writes a temporary file beside
+  it, keeps its mode (the owner and other hard links do not carry over) and renames it over the file, so the
+  file's folder must take a new file. A link is followed; one that names another file by the end of the write is a
+  conflict. A read-only file is refused. A stamp that is no longer the one read is a
+  conflict: it is checked before the text arrives and again right before the rename, one `fs write` at a time. A
+  new file (`-new`) gets the mode the umask leaves and never replaces one that appeared meanwhile. hc sends the
+  text there.
+- Changes on another machine are polled: a shown file every 4 seconds, a file in a tab behind others every
+  30 seconds. A poll is one `fs stat`; the file is read again only when its stamp changed.
 - Conflict: the file changed outside the editor (for example, by an agent). A clean buffer just reloads. With
-  unsaved edits — a banner and a diff: keep yours, take the disk's.
+  unsaved edits — a banner and a diff: keep yours, take the disk's. Overwriting writes over the version the diff
+  showed; a later change is a new conflict. A file that became binary, non-UTF-8, too large or a folder is not compared or
+  overwritten: the banner says what it is now, and the editor keeps your text.
 - Hot exit: one second after an edit, unsaved text is copied to `~/.config/herdr-app/data/code/backups/` and comes
-  back the next time the file opens. If the file changed since then — a banner: compare, restore, discard.
+  back the next time the file opens. If the file changed since then — a banner:
+  compare, restore, discard; the text stays on offer until you answer, also when the file changes again. If the file
+  is gone or cannot be edited now, the editor opens with your text.
 - Line endings (LF/CRLF), BOM and encoding are kept. A non-UTF-8 file opens read-only.
   `.editorconfig`: indentation, `trim_trailing_whitespace`, `insert_final_newline`; without it the indentation is
   guessed from the file.
@@ -110,8 +122,12 @@ replace a key you already bound to something else without asking you.
 
 ## Limits
 
-- Language servers run on this computer only. In a space on another machine editing, the tree and search work
-  (search and the Trash need the herdr-tools CLIs there: the mods install them), code navigation does not.
+- In a space on another machine the language servers run there: `herdr-tools lsp remote -on MACHINE` starts that
+  machine's daemon in a terminal of hc there (`herdr-lspd-<version>`: each release keeps its own daemon) and forwards a port to it on hc's own ssh connection,
+  with no sign-in of its own; the forward is checked by the daemon's `/id` (a hash of its token, so the token goes to no other machine). Their packages install there
+  (`herdr-tools lsp install -on MACHINE`): from the release's https source, or, for a release installed here from a
+  dist folder, sent from that folder, which must hold the machine's platform (`node tools/dist.mjs --all`). A machine reached with `--via` has
+  no ssh connection, and no language servers.
 - Language servers install on demand: a file without a server shows **LSP: install …** in the status bar
   (a click, or the palette command "Code: Install Language Server", `code.installLsp`).
 - No inline error marks, no completion and no hover popups at the cursor: `EditorState` gives no decorations and

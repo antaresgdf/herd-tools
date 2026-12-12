@@ -7,7 +7,7 @@
 // No "herdr" import here: env.js runs them, node tests load this file.
 
 // The API the mods are written for: ws/internal/version API. Raise both together.
-export const API = 7;
+export const API = 8;
 
 // The exit code for a CLI that is not installed there. The command checks the
 // file itself: sh's own code differs (127 in dash and zsh, 126 in macOS's bash 3.2).
@@ -20,9 +20,22 @@ export const NOT_INSTALLED = 3;
 // install links its git there, before Herdr's login shell has it.
 export const SCRIPT = `l=$(readlink "$HOME/.local/bin/herdr-tools") || exit ${NOT_FOUND}; f="\${l%/*}/$0"; [ -x "$f" ] || exit ${NOT_FOUND}; PATH="$HOME/.local/bin:$PATH" exec "$f" "$@"`;
 
-/** The exec command and arguments that run CLI `name` with `args`. */
-export function toolCommand(name, args) {
-  return ["sh", ["-c", SCRIPT, name, ...args]];
+// On another machine the mods run the release in use here, by its version:
+// other computers may use the machine with other releases beside it
+// (herdr-tools install -keep-newer). $1 is the version; with $2 "mark" the
+// check of that release marks it used, so pruning there keeps it.
+// WS_UNATTENDED: nobody sits there to answer a passphrase dialog (ws/internal/gitssh).
+export const PINNED = `v=$1 mark=$2; shift 2; d="\${XDG_DATA_HOME:-$HOME/.local/share}/herdr-tools/versions/$v"; f="$d/bin/$0"; [ -x "$f" ] || exit ${NOT_FOUND}; [ "$mark" != mark ] || touch "$d/.used" 2>/dev/null; WS_UNATTENDED=1 PATH="$HOME/.local/bin:$PATH" exec "$f" "$@"`;
+
+/**
+ * The exec command and arguments that run CLI `name` with `args`: the release
+ * in use here, or with `pin` that release on another machine (`mark`: the run
+ * is the mods' check of it).
+ * @param {string} name @param {string[]} args @param {{ version: string, mark: boolean } | null} [pin]
+ */
+export function toolCommand(name, args, pin = null) {
+  if (!pin) return ["sh", ["-c", SCRIPT, name, ...args]];
+  return ["sh", ["-c", PINNED, name, pin.version, pin.mark ? "mark" : "-", ...args]];
 }
 
 /** What is wrong when CLI `name` is not there on machine `on` (null: this computer). */

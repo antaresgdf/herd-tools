@@ -37,3 +37,9 @@ test("the registry forgets closed panes and records the pane given", () => {
   assert.deepEqual(liveRegistry(registry, new Set(["p1", "p2"]), "p2", { key: "c" }), { p1: { key: "a" }, p2: { key: "c" } });
   assert.deepEqual(liveRegistry(undefined, new Set(["p1"])), {});
 });
+
+test("a diff of a tab from before diffs named their machine is not the same diff here", () => {
+  const old = { ...unstaged }; // no machine
+  assert.notEqual(diffKey(old), diffKey({ ...unstaged, machine: null }));
+  assert.notEqual(diffKey(old), diffKey({ ...unstaged, machine: "vps" }));
+});

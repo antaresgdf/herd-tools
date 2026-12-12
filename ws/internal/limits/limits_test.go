@@ -114,9 +114,12 @@ func TestClaudeSignedOut(t *testing.T) {
 
 func TestRateLimitedKeepsRetryAfter(t *testing.T) {
 	url := serve(t, nil, 429, map[string]string{"Retry-After": "120"}, `{"error":{"message":"slow down"}}`)
-	r := claudeAt(url, ClaudeCreds{AccessToken: "tok"}, nil).Fetch(context.Background())
+	r := claudeAt(url, ClaudeCreds{AccessToken: "tok", Account: "u-1"}, nil).Fetch(context.Background())
 	if r.Code != CodeRateLimited || r.RetryAfter != 120 {
 		t.Fatalf("report = %+v", r)
+	}
+	if r.Account != AccountKey("claude", "u-1") {
+		t.Errorf("a refusal is still of the account: %q", r.Account)
 	}
 	if r.Error == "" || !strings.Contains(r.Error, "slow down") {
 		t.Errorf("error = %q", r.Error)
@@ -142,6 +145,9 @@ func TestCodexReadsWindows(t *testing.T) {
 	r := codexAt(url, CodexCreds{AccessToken: "tok", AccountID: "acc"}, nil).Fetch(context.Background())
 	if r.Code != "" || r.Plan != "plus" || len(r.Windows) != 2 {
 		t.Fatalf("report = %+v", r)
+	}
+	if r.Account != AccountKey("codex", "acc") {
+		t.Errorf("account = %q", r.Account)
 	}
 	if w := r.Windows[0]; w.Name != "5h" || w.Group != GroupSession || w.UsedPercent != 41 || w.ResetsAt == nil || w.ResetsAt.Unix() != 1797503270 {
 		t.Errorf("primary = %+v", w)

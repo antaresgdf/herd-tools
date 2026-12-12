@@ -9,6 +9,8 @@ export const SETTINGS = "agents.limits.settings";
 export const FOUND = "agents.limits.found"; // shared: {at, providers: [provider], error}; see describe
 export const LIMITS = "agents.limits"; // shared: {format, at, reports, asks, error}
 export const FORMAT = 3; // of the shared state: an ask per provider; windows with group, scope, severity and active
+// shared: {machine: {asks, reports}}: the limits herdr-agents read on other machines, asked as here (toAsk).
+export const MACHINE_LIMITS = "agents.limits.machines";
 export const REFRESH = "agents.limits.refresh"; // shared: a new value asks the panel to fetch now
 export const INTERVALS = [1, 5, 10, 15, 30]; // minutes
 // Claude's usage endpoint refuses frequent asks, and other apps (Orca, Claude
@@ -63,9 +65,15 @@ export function withChoice(raw, key, on, signedIn) {
 export const hasPlanLimits = (report) => report?.code !== "unsupported";
 
 // listed are the agents the Usage settings show: those that are on, signed
-// in or installed. An agent herdr-agents can ask but nobody uses stays out.
-export const listed = (found, settings) =>
-  (found?.providers ?? []).filter((p) => settings.providers[p.key] || p.signed_in || p.installed);
+// in or installed here, or signed in on another machine (elsewhere: provider
+// keys). An agent herdr-agents can ask but nobody uses stays out.
+export const listed = (found, settings, elsewhere = []) =>
+  (found?.providers ?? []).filter((p) => settings.providers[p.key] || p.signed_in || p.installed || elsewhere.includes(p.key));
+
+// signedInElsewhere are the providers some reachable machine keeps a sign-in for (its limits detect).
+/** @param {Record<string, { signedIn?: string[] }>} machines @param {string[]} reachable */
+export const signedInElsewhere = (machines, reachable) =>
+  [...new Set(reachable.flatMap((m) => machines?.[m]?.signedIn ?? []))];
 
 // seriesSlot is where an agent's color comes in a palette: its place among
 // the agents found, so it keeps its color whatever the ranking; an agent not
@@ -119,14 +127,18 @@ export function answered(ask, report, now) {
 
 // merged are the reports of the enabled providers, in their order: a fresh
 // report replaces the last one, except that a transient failure keeps the
-// last numbers on screen, with the failure.
+// last numbers on screen, with the failure. Not those of another account: after
+// a new sign-in they say nothing about this one.
 export function merged(last, fresh, enabled) {
   return enabled.flatMap((key) => {
     const before = last.find((r) => r.provider === key);
     const now = fresh.find((r) => r.provider === key);
     if (!now) return before ? [before] : [];
-    if (TRANSIENT.has(now.code) && before?.windows?.length) {
-      return [{ ...now, plan: now.plan || before.plan, windows: before.windows, fetched_at: before.fetched_at }];
+    const other = now.account && before?.account && now.account !== before.account;
+    if (TRANSIENT.has(now.code) && before?.windows?.length && !other) {
+      // The account stays too: other machines' limits are told apart by it.
+      const account = now.account || before.account;
+      return [{ ...now, plan: now.plan || before.plan, ...(account ? { account } : {}), windows: before.windows, fetched_at: before.fetched_at }];
     }
     return [now];
   });
@@ -234,3 +246,49 @@ export function problem(report) {
     default: return "Could not read limits";
   }
 }
+
+// machineProviders are the providers other machines are asked for: those on
+// here, by the same switches. A provider signed in only on a machine is listed
+// in the Usage settings (listed, signedInElsewhere) to be turned on.
+/** @param {any} raw shared SETTINGS @param {any} found shared FOUND */
+export const machineProviders = (raw, found) => enabledProviders(usageSettings(raw, found));
+
+// MACHINE_STALE_INTERVALS: a machine's report older than this many intervals
+// (it has not answered since) is not shown as its limits.
+export const MACHINE_STALE_INTERVALS = 3;
+
+// machineExtras are the limits of other machines to show beside this
+// computer's: [{machine, report}], only providers in keys and reports with
+// windows. An account whose limits show already, here or from another
+// machine, shows once (reports name it by account); one that could not be read
+// here (no windows) does not hide a machine's numbers. A sign-in that names no
+// account shows per machine.
+/**
+ * @param {any[]} local @param {Record<string, { reports?: any[] }>} machines @param {string[]} reachable @param {string[]} keys
+ * @param {number} [since] reports fetched before this time (ms) are stale and left out
+ */
+export function machineExtras(local, machines, reachable, keys, since = -Infinity) {
+  const seen = new Set((local ?? []).filter((r) => r.account && r.windows?.length).map((r) => `${r.provider}\0${r.account}`));
+  const out = [];
+  for (const machine of [...reachable].sort()) {
+    for (const report of machines?.[machine]?.reports ?? []) {
+      if (!keys.includes(report.provider) || !hasPlanLimits(report) || !report.windows?.length) continue;
+      if (report.fetched_at && Date.parse(report.fetched_at) < since) continue;
+      if (report.account) {
+        const key = `${report.provider}\0${report.account}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      out.push({ machine, report });
+    }
+  }
+  return out;
+}
+
+// shownHere says whether this computer's report of a provider shows: one not
+// signed in here whose limits another machine shows (elsewhere: the providers
+// machineExtras shows) shows there only; while no machine shows them, the row
+// here says why.
+/** @param {any} report @param {string[]} elsewhere */
+export const shownHere = (report, elsewhere) =>
+  hasPlanLimits(report) && !(report?.code === "signed_out" && elsewhere.includes(report.provider));

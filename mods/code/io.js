@@ -1,15 +1,19 @@
 // Files on this computer (on: null) or on another machine (on: its name),
 // through `exec`. Reading and listing work the same everywhere; writing uses
-// writeTextFile here (atomic, refuses a stale snapshot) and `hc file write`
+// writeTextFile here (atomic, refuses a stale snapshot) and `hc exec -i … herdr-tools fs write`
 // for another machine, after checking the file did not change.
 import { exec, writeTextFile, appHome, notify, window } from "herdr";
 import * as fs from "fs/promises";
-import { hash } from "./lib/text.js";
 import { sortEntries, parseStatus } from "./lib/tree.js";
 import { filesArgs, rgArgs, parseRg } from "./lib/search.js";
 import { fromBase64 } from "./lib/bytes.js";
 import { join } from "./lib/paths.js";
-import { rg, tool } from "./env.js";
+import { rg, tool, toolArgv } from "./env.js";
+import { execOn, holdSlot, refusal, MachineAway, MachineBusy } from "./machines.js";
+
+export { MachineAway, MachineBusy };
+import { NOT_FOUND } from "./tools.js";
+import { utf8Length } from "./lib/text.js";
 import { openCommand } from "./lib/desktop.js";
 import { NOT_INSTALLED } from "./tools.js";
 import { pruneIndex, diagramArgs, diagramFiles, pngArgs, regionFile, cacheFile, staleRegions, BACKDROP_PX } from "./lib/diagrams.js";
@@ -21,6 +25,9 @@ export const READ_LIMIT = 7 * 1024 * 1024;
 export const IMAGE_LIMIT = 5 * 1024 * 1024;
 const PER_FOLDER = 3000;
 
+// herdr-tools fs write's exit code for a file that changed since it was read.
+const FS_CONFLICT = 4;
+
 export class ConflictError extends Error {
   constructor(path) {
     super(`${path} changed on disk`);
@@ -29,8 +36,17 @@ export class ConflictError extends Error {
 }
 
 
+// sh runs script on machine `on` (null: this computer).
+/** @param {string} script @param {string[]} args @param {string | null} on @param {number} [timeout] */
 async function sh(script, args, on, timeout = 30000) {
-  return exec("sh", ["-c", script, "herdr-code", ...args], { on, timeout });
+  return execOn("sh", ["-c", script, "herdr-code", ...args], { on, timeout });
+}
+
+// git runs with ~/.local/bin first in PATH, as the CLIs do (tools.js): a Mac
+// without a git of its own has the release's git linked there.
+/** @param {string[]} args @param {{ on: string | null, cwd?: string, timeout?: number }} options */
+function git(args, options) {
+  return execOn("sh", ["-c", 'PATH="$HOME/.local/bin:$PATH" exec git "$@"', "git", ...args], options);
 }
 
 function failed(r, what) {
@@ -61,16 +77,30 @@ export async function listDirs(paths, on) {
   return out;
 }
 
-// The first line says what the file is; text follows it.
+// The first line says what the file is; text follows it. No more bytes than the
+// size counted are read: a file being appended to gives what it was then, and
+// its text and size agree (head takes no count of 0 on a Mac).
 const READ = 'f=$1; [ -e "$f" ] || { echo missing; exit 0; }; [ -d "$f" ] && { echo dir; exit 0; }; '
-  + 's=$(wc -c < "$f" | tr -d " "); m=$s; [ "$m" -gt 8000 ] && m=8000; '
-  + 'n=$(head -c 8000 "$f" | LC_ALL=C tr -d "\\000" | wc -c | tr -d " "); '
+  + 's=$(wc -c < "$f" | tr -d " "); m=$s; [ "$m" = 0 ] && { echo "text 0"; exit 0; }; [ "$m" -gt 8000 ] && m=8000; '
+  + 'n=$(head -c "$m" "$f" | LC_ALL=C tr -d "\\000" | wc -c | tr -d " "); '
   + '[ "$n" -ne "$m" ] && { echo "binary $s"; exit 0; }; [ "$s" -gt "$2" ] && { echo "large $s"; exit 0; }; '
-  + 'echo "text $s"; cat "$f"';
+  + 'echo "text $s"; head -c "$s" "$f"';
 
 // readFile reads a file for the editor: {kind: "text", size, raw} or
-// {kind: "binary" | "large" | "missing" | "dir", size}.
+// {kind: "binary" | "large" | "missing" | "dir", size}. On another machine
+// it also gives the file's stamp (size and modification time), which
+// statStamp compares and writeFile expects.
+/** @param {string} path @param {string | null} on @returns {Promise<{ kind: string, size: number, raw?: string, stamp?: string }>} */
 export async function readFile(path, on) {
+  if (on) {
+    const r = await tool("herdr-tools", ["fs", "read", "-limit", String(READ_LIMIT), "--", path], { on, timeout: 60000 });
+    if (r.code !== 0) throw failed(r, "Reading the file");
+    const nl = r.stdout.indexOf("\n");
+    const [kind, size, mark] = r.stdout.slice(0, nl < 0 ? undefined : nl).split(" ");
+    const stamp = kind === "missing" ? null : mark;
+    if (kind !== "text") return { kind, size: Number(size) || 0, stamp };
+    return { kind, size: Number(size), raw: r.stdout.slice(nl + 1), stamp };
+  }
   const r = await sh(READ, [path, String(READ_LIMIT)], on, 60000);
   if (r.code !== 0) throw failed(r, "Reading the file");
   const nl = r.stdout.indexOf("\n");
@@ -79,34 +109,59 @@ export async function readFile(path, on) {
   return { kind, size: Number(size), raw: r.stdout.slice(nl + 1) };
 }
 
-// writeFile replaces a file's text if it still is `expected` (null: the file
-// must not exist). Throws ConflictError otherwise.
+// statStamp gives the stamp of a file on another machine, null when it is
+// missing: one cheap exec that tells whether a file changed, before reading it.
+/** @param {string} path @param {string} on @returns {Promise<string | null>} */
+export async function statStamp(path, on) {
+  const r = await tool("herdr-tools", ["fs", "stat", "--", path], { on, timeout: 30000 });
+  if (r.code !== 0) throw failed(r, "Checking the file");
+  const [s] = JSON.parse(r.stdout);
+  return s.kind === "missing" ? null : s.stamp;
+}
+
+// writeFile writes raw over the file the editor read. expected is what it
+// read: the text here (null: no file), the stamp on another machine (null: no
+// file). A file that changed meanwhile is not written: ConflictError. On
+// another machine herdr-tools fs write checks and writes in one step, there,
+// and the new stamp comes back.
+/** @param {string} path @param {string} raw @param {string | null} expected @param {string | null} on @returns {Promise<string | undefined>} */
 export async function writeFile(path, raw, expected, on) {
   if (!on) {
     try {
       await writeTextFile(path, raw, expected);
     } catch (e) {
-      // writeTextFile rejects a stale snapshot and any other failure alike:
-      // the file's text tells them apart.
+      // writeTextFile rejects a stale snapshot and any other failure alike: the
+      // file tells them apart. One that is no text any more is not the one read.
       const now = await readFile(path, on).catch(() => null);
-      const current = now?.kind === "text" ? now.raw : now?.kind === "missing" ? null : undefined;
-      if (current !== undefined && current !== expected) throw new ConflictError(path);
+      const current = now?.kind === "missing" ? null : now?.raw;
+      if (now && current !== expected) throw new ConflictError(path);
       throw e;
     }
     return;
-  }
-  const current = await readFile(path, on);
-  const now = current.kind === "missing" ? null : current.kind === "text" ? current.raw : undefined;
-  if (now === undefined || (now === null) !== (expected === null) || (now !== null && hash(now) !== hash(expected))) {
-    throw new ConflictError(path);
   }
   const dir = `${appHome()}/data/code/tmp`;
   await fs.mkdir(dir, { recursive: true });
   const tmp = `${dir}/${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   await fs.writeFile(tmp, raw);
   try {
-    const r = await exec("sh", ["-c", 'hc file write --on "$1" "$2" < "$3"', "herdr-code", on, path, tmp], { timeout: 60000 });
-    if (r.code !== 0) throw failed(r, "Writing the file");
+    // -size: a stream cut short (hc or Herdr stopped mid-save) writes nothing there.
+    const args = ["fs", "write", ...(expected === null ? ["-new"] : ["-expect", expected]), "-size", String(utf8Length(raw)), "--", path];
+    // Herdr's exec takes no stdin: hc here sends the file there, in one of the machine's slots.
+    const send = async (recheck) => {
+      const [command, argv] = await toolArgv("herdr-tools", args, on, { recheck });
+      return holdSlot(on, () => exec("sh", ["-c", 'f=$1 m=$2; shift 2; exec hc exec --on "$m" --timeout 60 -i -- "$@" < "$f"', "herdr-code", tmp, on, command, ...argv], { timeout: 70000 }));
+    };
+    let r = await send(false);
+    // PINNED's own 127 (it prints nothing): the release went from the machine; check, install, once more.
+    if (r.code === NOT_FOUND && !r.stdout && !r.stderr) r = await send(true);
+    const refused = refusal(on, r);
+    if (refused) throw refused;
+    let out = null;
+    try { out = JSON.parse(r.stdout); } catch { /* hc's own failure, or no output */ }
+    // fs write's conflict prints the file's stat; hc's own failures (an unknown machine) exit 4 too.
+    if (r.code === FS_CONFLICT && typeof out?.stamp === "string") throw new ConflictError(path);
+    if (r.code !== 0 || typeof out?.stamp !== "string") throw failed(r, "Writing the file");
+    return out.stamp;
   } finally {
     await fs.unlink(tmp).catch(() => {});
   }
@@ -178,7 +233,7 @@ export async function cachedDiagram(key) {
 async function drawDiagram(source, appearance, name, browser) {
   await fs.mkdir(`${appHome()}/${DIAGRAMS}`, { recursive: true });
   const path = `${DIAGRAMS}/${name}`;
-  const r = await tool("herdr-tools", diagramArgs(appearance, source, { out: `${appHome()}/${path}`, browser }), { timeout: 30_000 });
+  const r = await tool("herdr-tools", diagramArgs(appearance, source, { out: `${appHome()}/${path}`, browser }), { on: null, timeout: 30_000 });
   if (r.code === NOT_INSTALLED) throw new MissingRenderer("The diagram renderer is not installed.");
   if (r.code !== 0) throw new Error(r.stderr.trim().replace(/^herdr-tools: /, "") || `herdr-tools diagram exited with code ${r.code}`);
   return path;
@@ -196,7 +251,7 @@ async function drawPng(source, appearance, name, options) {
   await fs.mkdir(`${appHome()}/${DIAGRAMS}`, { recursive: true });
   const path = `${DIAGRAMS}/${name}`;
   // herdr-tools gives both of its renderer runs 20 s in all.
-  const r = await tool("herdr-tools", pngArgs(appearance, source, { ...options, out: `${appHome()}/${path}` }), { timeout: 30_000 });
+  const r = await tool("herdr-tools", pngArgs(appearance, source, { ...options, out: `${appHome()}/${path}` }), { on: null, timeout: 30_000 });
   if (r.code === NOT_INSTALLED) throw new MissingRenderer("The diagram renderer is not installed.");
   if (r.code !== 0) throw new Error(r.stderr.trim().replace(/^herdr-tools: /, "") || `herdr-tools diagram exited with code ${r.code}`);
   const [x, y, width, height] = JSON.parse(r.stdout).viewBox;
@@ -318,8 +373,12 @@ export async function repositories(root, on) {
 export async function gitStatus(root, repos, on) {
   const out = [];
   for (const repo of repos) {
-    const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"],
-      { cwd: join(root, repo), on, timeout: 30000 }).catch(() => null);
+    const r = await git(["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching"],
+      { cwd: join(root, repo), on, timeout: 30000 }).catch((e) => {
+      // A machine away or busy: no partial markers; the caller keeps the last ones.
+      if (e instanceof MachineAway || e instanceof MachineBusy) throw e;
+      return null;
+    });
     if (r?.code === 0) out.push({ repo, status: parseStatus(r.stdout) });
   }
   return out;
@@ -336,14 +395,16 @@ export async function editorconfigs(path, on) {
 
 // workspaceRoot is the folder a workspace shows for dir: the ws project or
 // task it is in, else its Git repository, else dir itself.
+// A machine away or busy rejects: no root is worked out from a run that did not happen.
 export async function workspaceRoot(dir, on) {
-  const ws = await tool("ws", ["-C", dir, "where", "--json"], { on, timeout: 10000 }).catch(() => null);
+  const unless = (e) => { if (e instanceof MachineAway || e instanceof MachineBusy) throw e; return null; };
+  const ws = await tool("ws", ["-C", dir, "where", "--json"], { on, timeout: 10000 }).catch(unless);
   if (ws?.code === 0) {
     const where = JSON.parse(ws.stdout || "null");
     if (where?.dir) return { root: where.dir, name: where.task || where.project };
   }
-  const git = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: dir, on, timeout: 10000 }).catch(() => null);
-  const root = git?.code === 0 ? git.stdout.trim() : dir;
+  const top = await git(["rev-parse", "--show-toplevel"], { cwd: dir, on, timeout: 10000 }).catch(unless);
+  const root = top?.code === 0 ? top.stdout.trim() : dir;
   return { root, name: root.slice(root.lastIndexOf("/") + 1) || root };
 }
 

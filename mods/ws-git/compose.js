@@ -7,7 +7,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState } from "gpui-base";
 import { props, closeOverlay, theme, setShared, checking, knownAgents, shared } from "herdr";
-import { ws, wsJSON, json, failure, base, words, unwords } from "./ws.js";
+import { ws, wsJSON, json, failure, failureOn, explain, base, words, unwords } from "./ws.js";
 import { button, iconButton, checkbox, spinner, note, field, plural } from "./ui.js";
 import { COMPOSE_CHANGED } from "./space.js";
 import { ModelEffort, chip, sameProfile } from "./agents.js";
@@ -20,7 +20,7 @@ const PROFILES = [
   { key: "commit", title: "Commit messages", hint: "Writes a message of the staged changes (✦ in Changes). Not chosen: the task agent with effort low." },
 ];
 
-const NET_TIMEOUT = 300_000; // clone, set origin (ls-remote and fetch)
+const NET_TIMEOUT = 300_000; // clone, set origin (ls-remote and fetch), remove with its tasks
 const FIX_TIMEOUT = 600_000; // a fix may run ws up with setup commands
 
 export class Composition {
@@ -74,7 +74,7 @@ export class Composition {
         this.listing = listing;
         if (unchanged) this.syncAgents();
         this.report = r.code === 0 ? json(r) : null;
-        if (!this.report) this.error = failure(r);
+        if (!this.report) this.error = failureOn(r, this.machine);
       } catch (e) {
         this.error = e.message;
       }
@@ -102,7 +102,7 @@ export class Composition {
         }
         if (r.code !== 0) {
           const res = json(r);
-          this.error = res?.error || failure(r);
+          this.error = res?.error ? explain(res.error, this.machine, `${res.error}\n${r.stderr}\n${r.stdout}`) : failureOn(r, this.machine);
         } else {
           done?.(r);
         }
@@ -249,7 +249,7 @@ export class Composition {
       try {
         const r = await ws(this.root, this.rmArgs(true), this.opts());
         const check = json(r);
-        if (check === null || !Array.isArray(check.problems)) removing.error = failure(r);
+        if (check === null || !Array.isArray(check.problems)) removing.error = failureOn(r, this.machine);
         else {
           removing.check = check;
           if (check.error) removing.error = check.error;
@@ -269,11 +269,12 @@ export class Composition {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const r = await ws(this.root, this.rmArgs(false), this.opts());
+        const r = await ws(this.root, this.rmArgs(false), this.opts(NET_TIMEOUT));
         const res = json(r);
         if (res?.removed) {
           setShared(COMPOSE_CHANGED, Date.now());
-          this.notice = removing.trash ? `${removing.name} is out of the project and in the Trash.`
+          const trash = this.machine ? `the Trash of ${this.machine}` : "the Trash";
+          this.notice = removing.trash ? `${removing.name} is out of the project and in ${trash}.`
             : `${removing.name} is out of the project; its folder stays.`;
           this.removing = null;
           this.load(cx);
@@ -282,7 +283,7 @@ export class Composition {
           removing.check = res;
           removing.error = res.error || "Nothing was changed.";
         } else {
-          removing.error = failure(r);
+          removing.error = failureOn(r, this.machine);
         }
       } catch (e) {
         removing.error = e.message;

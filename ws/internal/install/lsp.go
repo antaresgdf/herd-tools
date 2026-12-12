@@ -22,6 +22,14 @@ var ErrNotInstalled = errors.New("not installed")
 // NotInstalledCode is the exit code for ErrNotInstalled.
 const NotInstalledCode = 3
 
+// runningRelease reads the release this run uses for the language servers (Paths.InUse).
+func runningRelease(p Paths) (Release, error) {
+	if _, err := os.Stat(p.InUse()); err != nil {
+		return Release{}, fmt.Errorf("herdr-tools is not installed in %s", p.Data)
+	}
+	return ReadRelease(p.InUse())
+}
+
 // currentRelease reads the release in use.
 func currentRelease(p Paths) (Release, error) {
 	if _, err := os.Stat(p.Current()); err != nil {
@@ -52,7 +60,7 @@ func nodeBin(p Paths, rel Release) (string, error) {
 // RunDaemonCLI runs the daemon's CLI (ensure, stop, status) of the release in
 // use on its Node runtime, passing its output through.
 func RunDaemonCLI(ctx context.Context, p Paths, command string, stdout, stderr io.Writer) error {
-	rel, err := currentRelease(p)
+	rel, err := runningRelease(p)
 	if err != nil {
 		return err
 	}
@@ -60,8 +68,9 @@ func RunDaemonCLI(ctx context.Context, p Paths, command string, stdout, stderr i
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, node, filepath.Join(p.Current(), "lspd", "src", "cli.mjs"), command)
-	cmd.Env = daemonEnv(os.Environ(), p, filepath.Dir(filepath.Dir(node)))
+	cmd := exec.CommandContext(ctx, node, filepath.Join(p.InUse(), "lspd", "src", "cli.mjs"), command)
+	// Each release keeps its own daemon: releases of two computers on one machine do not share one.
+	cmd.Env = append(daemonEnv(os.Environ(), p, filepath.Dir(filepath.Dir(node))), "HERDR_TOOLS_LSPD_NAME=lspd-"+rel.Version)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	return cmd.Run()
 }
@@ -84,7 +93,7 @@ func daemonEnv(env []string, p Paths, nodePkg string) []string {
 
 // StopDaemon stops the daemon of the release in use, if one can run.
 func StopDaemon(ctx context.Context, p Paths) error {
-	rel, err := currentRelease(p)
+	rel, err := runningRelease(p)
 	if err != nil {
 		return nil // nothing installed: no daemon of ours
 	}
@@ -107,7 +116,7 @@ type PackageStatus struct {
 
 // ListPackages lists the LSP packages of the release in use.
 func ListPackages(p Paths) ([]PackageStatus, error) {
-	rel, err := currentRelease(p)
+	rel, err := runningRelease(p)
 	if err != nil {
 		return nil, err
 	}
@@ -119,28 +128,14 @@ func ListPackages(p Paths) ([]PackageStatus, error) {
 	return out, nil
 }
 
-// InstallPackages installs LSP packages by name from the recorded source; the
-// Node runtime comes first when it is missing and a package runs in the daemon,
-// which runs on it.
-func InstallPackages(ctx context.Context, p Paths, names []string, out io.Writer) error {
-	unlock, err := lock(p)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	rel, err := currentRelease(p)
-	if err != nil {
-		return err
-	}
-	st, err := ReadState(p)
-	if err != nil {
-		return err
-	}
+// wantedPackages is names with the Node runtime first when a package runs in
+// the daemon, which runs on it.
+func wantedPackages(rel Release, names []string) ([]string, error) {
 	var want []string
 	for _, n := range names {
 		pkg, ok := rel.LSP.Packages[n]
 		if !ok {
-			return fmt.Errorf("no LSP package %q in release %s; there are: %s", n, rel.Version, strings.Join(rel.PackageNames(), ", "))
+			return nil, fmt.Errorf("no LSP package %q in release %s; there are: %s", n, rel.Version, strings.Join(rel.PackageNames(), ", "))
 		}
 		if !pkg.Standalone && !contains(want, rel.LSP.Node) {
 			want = append([]string{rel.LSP.Node}, want...)
@@ -149,8 +144,57 @@ func InstallPackages(ctx context.Context, p Paths, names []string, out io.Writer
 			want = append(want, n)
 		}
 	}
-	if err := validRelease(rel); err != nil {
+	return want, validRelease(rel)
+}
+
+// PackageFile is an archive a package install needs.
+type PackageFile struct {
+	File   string `json:"file"`
+	SHA256 string `json:"sha256"`
+}
+
+// MissingPackages lists the archives InstallPackages would bring for names:
+// another computer sends them when its release came from a folder (lsp install -on).
+func MissingPackages(p Paths, names []string) ([]PackageFile, error) {
+	rel, err := runningRelease(p)
+	if err != nil {
+		return nil, err
+	}
+	want, err := wantedPackages(rel, names)
+	if err != nil {
+		return nil, err
+	}
+	files := []PackageFile{}
+	for _, n := range want {
+		if pkg := rel.LSP.Packages[n]; !installed(p, pkg) {
+			files = append(files, PackageFile{File: pkg.File, SHA256: pkg.SHA256})
+		}
+	}
+	return files, nil
+}
+
+// InstallPackages installs LSP packages by name (with Node, wantedPackages)
+// from source, or from the source recorded for the release when it is "".
+func InstallPackages(ctx context.Context, p Paths, names []string, source string, out io.Writer) error {
+	unlock, err := lock(p)
+	if err != nil {
 		return err
+	}
+	defer unlock()
+	rel, err := runningRelease(p)
+	if err != nil {
+		return err
+	}
+	st, err := ReadState(p)
+	if err != nil {
+		return err
+	}
+	want, err := wantedPackages(rel, names)
+	if err != nil {
+		return err
+	}
+	if source == "" {
+		source = releaseSource(p, st)
 	}
 	run, err := newRunDir(p)
 	if err != nil {
@@ -162,10 +206,10 @@ func InstallPackages(ctx context.Context, p Paths, names []string, out io.Writer
 		if installed(p, pkg) {
 			continue
 		}
-		if st.Source == "" {
-			return errors.New("no package source recorded: install herdr-tools again")
+		if source == "" {
+			return fmt.Errorf("herdr-tools %s has no package source recorded: install it again from an https source", rel.Version)
 		}
-		if err := installPackage(ctx, p, run, st.Source, pkg); err != nil {
+		if err := installPackage(ctx, p, run, source, pkg); err != nil {
 			return fmt.Errorf("%s: %w", n, err)
 		}
 		_, _ = fmt.Fprintf(out, "installed %s\n", pkg.ID)
@@ -265,6 +309,55 @@ func pruneLSP(p Paths, keep ...string) error {
 			if err := os.RemoveAll(filepath.Join(p.LSP(), e.Name())); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// SourceFile in a release folder: where that release came from (a dist
+// folder or an https URL), for its LSP packages.
+const SourceFile = ".source"
+
+// releaseSource is where the LSP packages of the release in use (InUse) come
+// from: its SourceFile; a release placed before releases kept one has the
+// source state.json records, when it is the one in use.
+func releaseSource(p Paths, st State) string {
+	if data, err := os.ReadFile(filepath.Join(p.InUse(), SourceFile)); err == nil {
+		return strings.TrimSpace(string(data))
+	}
+	inUse, err1 := filepath.EvalSymlinks(p.InUse())
+	current, err2 := filepath.EvalSymlinks(p.Current())
+	if err1 == nil && err2 == nil && inUse == current {
+		return st.Source
+	}
+	return ""
+}
+
+// stopOne stops one release's daemon in StopAllDaemons; tests replace it.
+var stopOne = StopDaemon
+
+// StopAllDaemons stops the daemon of every release in versions/: on a machine
+// other computers' releases keep daemons of their own (lspd-<version>), which
+// must not run on from folders uninstall removes. A release other than the one
+// in use that fails to stop (a broken folder) is said on out and does not
+// hold the uninstall up; the one in use failing does.
+func StopAllDaemons(ctx context.Context, p Paths, stop func(context.Context, Paths) error, out io.Writer) error {
+	current, _ := filepath.EvalSymlinks(p.Current())
+	entries, err := os.ReadDir(p.versions())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		one := p
+		one.Running = p.version(e.Name())
+		if err := stop(ctx, one); err != nil {
+			if dir, _ := filepath.EvalSymlinks(one.Running); dir == current {
+				return fmt.Errorf("%s: %w", e.Name(), err)
+			}
+			_, _ = fmt.Fprintf(out, "note: the language-server daemon of %s did not stop: %v\n", e.Name(), err)
 		}
 	}
 	return nil

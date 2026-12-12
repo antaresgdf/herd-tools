@@ -71,3 +71,23 @@ export function money(usd) {
   if (usd >= 100) return `$${Math.round(usd)}`;
   return `$${usd.toFixed(2)}`;
 }
+
+// withMachines adds the token rows other machines' herdr-agents read to this
+// computer's: a project folder there is named "machine:folder". results:
+// [{machine, tokens}] or [{machine, error}]. Returns the rows, the earliest
+// day, and what failed.
+/** @param {any} local @param {{ machine: string, tokens?: any, error?: string }[]} results */
+export function withMachines(local, results) {
+  const rows = [...(local?.rows ?? [])];
+  const errors = [];
+  let since = local?.since || null;
+  let pricing = local?.pricing_error || null;
+  for (const { machine, tokens, error } of results) {
+    if (error) { errors.push(`${machine}: ${error}`); continue; }
+    for (const r of tokens.rows ?? []) rows.push({ ...r, project: `${machine}:${r.project}` });
+    if (tokens.since && (!since || tokens.since < since)) since = tokens.since;
+    // Costs here may be fine while one machine has none: that is said of the machine.
+    if (tokens.pricing_error) errors.push(`${machine}: no cost estimate (${tokens.pricing_error})`);
+  }
+  return { ...local, rows, since, pricing_error: pricing, machine_errors: errors };
+}

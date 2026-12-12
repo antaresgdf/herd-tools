@@ -266,10 +266,15 @@ The release installer and the launcher of the `code` mod's language servers. Exi
 | Command | What it does |
 |---|---|
 | `herdr-tools install -from DIR [-source DIST\|URL]` | Installs a release from a folder (the mods' install script, `shared/bootstrap.js`, does this): links in `~/.local/bin`, `git` on a Mac without its own, `~/.local/bin` in the login shell's `PATH` when it is not there. Someone else's file with the same name in `~/.local/bin` — refusal without changes |
-| `herdr-tools install -on MACHINE` | The release in use onto a machine from `hc machine ls`: the archive for its platform from the release's source, checked against its `SHA256SUMS` here and there, sent in parts through `hc exec`, then `install` there |
-| `herdr-tools doctor [-json]` | Checks the install; code 1 on a problem |
-| `herdr-tools uninstall` | Removes its links, its lines in the login shell profile and the data folder; remove the mods and layout in Herdr |
+| `herdr-tools install -on MACHINE` | The release in use onto a machine from `hc machine ls`: the archive for its platform from the release's source, checked against its `SHA256SUMS` here and there, sent in parts through `hc exec` into a folder of its own, then `install -keep-newer` there. A machine that has that build (`versions/V/.archive-sha256`) gets nothing; one install to a machine at a time from here |
+| `herdr-tools install -from DIR -keep-newer` | As `-from`, but a newer release in use stays: this one goes beside it, marked used (`versions/V/.used`) |
+| `herdr-tools doctor [-json] [-on MACHINE]` | Checks the install, here or on the machine (with the release in use here, the one the mods run there); code 1 on a problem |
+| `herdr-tools uninstall [-version V] [-on MACHINE]` | Removes its links, its lines in the login shell profile and the data folder; remove the mods and layout in Herdr. `-version`: only that release, one not in use. `-on`: on the machine, with the release in use there (`-version` needs one that knows it: this release or a newer one) |
 | `herdr-tools lsp ensure\|stop\|status` | The language-server daemon on Node from the packages |
-| `herdr-tools lsp install NAME...` | LSP packages from the release's source with a SHA-256 check; Node comes with the first one |
+| `herdr-tools lsp install [-source S] NAME...` | LSP packages from the release's source (or S, a folder or https URL) with a SHA-256 check; Node comes with the first one. `-missing`: the archives it would bring (JSON) |
+| `herdr-tools lsp install -on MACHINE NAME...` | The packages on a machine, for the release in use here: the machine fetches them from an https source; from a folder source this computer sends the archives the machine lacks (the folder must hold its platform). Code 6 — the release in use here is not on the machine |
 | `herdr-tools lsp ls` | The release's packages and whether they are installed |
+| `herdr-tools lsp remote -on MACHINE` | The language-server daemon of a machine: started there in a terminal of hc (`herdr-lspd-<version>`, the release in use here) when none runs, reached through a port forwarded on hc's ssh connection (`ssh -S … -O forward`, checked by the daemon's `/id`, a hash of its token); prints the local port and token. Codes: 3 — Node or servers not installed there, 5 — no ssh connection (`--via`), 6 — the release in use here is not on the machine |
+| `herdr-tools unlock [KEY]`, `unlock -on MACHINE [KEY]` | Adds an SSH key to the agent: the passphrase on stdin, or with `-on` through one loopback connection whose port and token it prints (the mods' dialog). It is never in a file or an argument |
+| `herdr-tools fs read\|stat\|ls\|write` | The editor's file access on another machine: a text file with its stamp (size, mtime, inode, ctime), stamps, a folder's sub-folders, a write that lands whole, only over the file last read (code 4 otherwise) and only when `-size N` bytes came |
 | `herdr-tools version` | Version and API, JSON |

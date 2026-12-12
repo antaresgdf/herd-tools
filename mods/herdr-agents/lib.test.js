@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { activityTab, setDefault, setEnabled, settingsDialog, settingsRows, taskAgents, visibleAgents, visibleCache } from "./catalog.js";
+import { activityTab, machineChoices, setDefault, setEnabled, settingsDialog, settingsRows, taskAgents, visibleAgents, visibleCache } from "./catalog.js";
 import { DEFAULT_INTERVAL, FORMAT, answered, asking, byGroup, describe, hasPlanLimits, listed, merged, nextAsk, problem, railLevel, railText, resetAt, resetIn, seriesSlot, sidebarWindows, slots, toAsk, usageSettings, enabledProviders, waitMin, withChoice, windowLevel } from "./usage.js";
-import { ActivityLog, serial, dayKey, diffAgents, durations, expired, lastStates, parseLog, serialize, span } from "./activity.js";
+import { ActivityLog, bySpace, dayKey, diffAgents, durations, expired, lastStates, machineOf, parseLog, placeName, serial, serialize, span } from "./activity.js";
 import { compact, days, money, summarize } from "./stats.js";
 import { Actions, action, cliArgs, rows } from "./skills.js";
 
@@ -169,6 +169,11 @@ test("merged keeps the last numbers through a transient failure", () => {
     { ...limited, plan: "max", windows: w, fetched_at: "t0" },
     last[1],
   ]);
+  // After a sign-in with another account the old one's numbers say nothing.
+  const signedIn = [{ provider: "claude", account: "A", windows: w, fetched_at: "t0" }];
+  const other = { provider: "claude", account: "B", windows: [], code: "network", fetched_at: "t1" };
+  assert.deepEqual(merged(signedIn, [other], ["claude"]), [other]);
+  assert.deepEqual(merged(signedIn, [{ ...other, account: "A" }], ["claude"])[0].windows, w, "the same account keeps them");
   // A sign-in problem clears the numbers; disabled providers go; order follows the providers.
   const expired = { provider: "codex", windows: [], code: "expired" };
   assert.deepEqual(merged(last, [expired], ["codex"]), [expired]);
@@ -416,7 +421,10 @@ test("taskAgents offers installed agents not turned off and picks the default on
   assert.equal(selected, "codex");
   assert.equal(taskAgents(list, [], null).selected, null);
   assert.equal(taskAgents(list, [], "pi").selected, null, "an agent that is not installed starts nothing");
-  assert.deepEqual(taskAgents([], [], "codex"), { agents: [], selected: null });
+  assert.equal(taskAgents(list, [], "pi").missing, "pi", "and the dialog can say so");
+  assert.equal(taskAgents(list, [], "codex").missing, null);
+  assert.equal(taskAgents(list, [], null).missing, null, "no default, nothing missing");
+  assert.deepEqual(taskAgents([], [], "codex"), { agents: [], selected: null, missing: "codex" });
 });
 
 test("settingsDialog opens Agents settings at a tab", () => {
@@ -436,4 +444,24 @@ test("serial runs calls one after another, even when an earlier one is slower or
   const calls = [run(), run().catch(() => order.push("caught")), run()];
   await Promise.all(calls);
   assert.deepEqual(order, [1, 2, "caught", 3]);
+});
+
+test("agents of one space name on two machines are two groups, each named with its machine", () => {
+  assert.equal(machineOf("vps/t7"), "vps");
+  assert.equal(machineOf("t7"), null);
+  assert.equal(placeName("shop", "t1"), "shop");
+  assert.equal(placeName("shop", "vps/t1"), "shop · vps");
+  const groups = bySpace([
+    { address: "t1", space_name: "shop" },
+    { address: "vps/t2", space_name: "shop" },
+    { address: "t3", space_name: "shop" },
+  ]);
+  assert.deepEqual(groups.map(([label, list]) => [label, list.map((a) => a.address)]), [["shop", ["t1", "t3"]], ["shop · vps", ["vps/t2"]]]);
+});
+
+test("machineChoices offers this computer, the machines Herdr reaches, and the picked one even when it went away", () => {
+  const list = [{ name: null, layout: "ready" }, { name: "vps", layout: "ready" }, { name: "old", layout: "unavailable" }];
+  assert.deepEqual(machineChoices(list, null), [null, "vps"]);
+  assert.deepEqual(machineChoices(list, "old"), [null, "vps", "old"]);
+  assert.deepEqual(machineChoices([{ name: null, layout: "ready" }], "gone"), [null, "gone"]);
 });

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"herdr-tools/ws/internal/agent"
@@ -19,8 +20,9 @@ type Check struct {
 	Detail string `json:"detail"`
 }
 
-// Doctor checks the installed release: the CLIs and the API they offer, git,
-// the links, the login PATH and the LSP packages.
+// Doctor checks the release this run is of (Paths.InUse: doctor -on runs the
+// one the mods here use there): its CLIs, the API they offer and its LSP
+// packages; and what the releases share: current, git, the links and the login PATH.
 func Doctor(ctx context.Context, p Paths) []Check {
 	var out []Check
 	add := func(name string, ok bool, format string, args ...any) {
@@ -31,15 +33,28 @@ func Doctor(ctx context.Context, p Paths) []Check {
 		add("state", false, "%v", err)
 		return out
 	}
-	rel, err := currentRelease(p)
+	// current broken does not stop the checks of a release run by its version.
+	cur, err := currentRelease(p)
+	switch {
+	case err != nil:
+		add("current", false, "%v", err)
+		if p.Running == "" {
+			return out
+		}
+	case cur.Version != st.Version:
+		add("current", false, "%s, but the last install recorded %s", cur.Version, st.Version)
+	default:
+		add("current", true, "%s in %s", cur.Version, p.Data)
+	}
+	rel, err := runningRelease(p)
 	if err != nil {
 		add("release", false, "%v", err)
 		return out
 	}
-	add("release", st.Version == rel.Version, "%s in %s", rel.Version, p.Data)
+	add("release", true, "%s in %s", rel.Version, p.InUse())
 
 	for _, cli := range []struct{ name, args string }{{"ws", "version -json"}, {"herdr-agents", "version"}} {
-		bin := filepath.Join(p.Current(), "bin", cli.name)
+		bin := filepath.Join(p.InUse(), "bin", cli.name)
 		raw, err := exec.CommandContext(ctx, bin, strings.Fields(cli.args)...).Output()
 		var info struct {
 			Version string `json:"version"`
@@ -57,7 +72,7 @@ func Doctor(ctx context.Context, p Paths) []Check {
 			add(cli.name, true, "%s api %d", info.Version, info.API)
 		}
 	}
-	rg := filepath.Join(p.Current(), "bin", "rg")
+	rg := filepath.Join(p.InUse(), "bin", "rg")
 	if raw, err := exec.CommandContext(ctx, rg, "--version").Output(); err != nil {
 		add("rg", false, "%s: %v", rg, err)
 	} else {
@@ -65,6 +80,8 @@ func Doctor(ctx context.Context, p Paths) []Check {
 	}
 
 	switch git, err := exec.LookPath("git"); {
+	case err != nil && runtime.GOOS == "linux":
+		add("git", false, "no git on PATH: install it with the system's package manager (apt install git, dnf install git, apk add git)")
 	case err != nil:
 		add("git", false, "no git on PATH: install git, or install herdr-tools again (it brings git to a Mac without one)")
 	case p.ours(git):
@@ -87,6 +104,11 @@ func Doctor(ctx context.Context, p Paths) []Check {
 			add("login PATH", true, "has %s", p.BinDir)
 		} else {
 			add("login PATH", false, "lacks %s: install herdr-tools again, or add it to your shell's profile", p.BinDir)
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if musl, _ := filepath.Glob("/lib/ld-musl-*"); len(musl) > 0 {
+			add("libc", true, "musl (%s): the CLIs work; Node, the language servers and the diagram renderer need glibc and do not", musl[0])
 		}
 	}
 	pkgs, err := ListPackages(p)

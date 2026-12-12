@@ -7,6 +7,8 @@ package limits
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -65,8 +67,11 @@ func groupOf(minutes int) string {
 
 // Report is one provider's limits, or why there are none.
 type Report struct {
-	Provider   string    `json:"provider"` // the agent's key in Herdr: "claude", "codex", "opencode"
-	Plan       string    `json:"plan,omitempty"`
+	Provider string `json:"provider"` // the agent's key in Herdr: "claude", "codex", "opencode"
+	Plan     string `json:"plan,omitempty"`
+	// Account tells one account's limits from another's, as seen from other
+	// machines: a hash of the provider's account id, "" where the sign-in names none.
+	Account    string    `json:"account,omitempty"`
 	Windows    []Window  `json:"windows"`
 	Code       string    `json:"code,omitempty"`
 	Error      string    `json:"error,omitempty"`
@@ -257,4 +262,14 @@ func windowName(minutes int) string {
 	default:
 		return fmt.Sprintf("%dm", minutes)
 	}
+}
+
+// AccountKey is the Account of a report: a hash, so the account id itself
+// never reaches the mods' shared state; "" for no id.
+func AccountKey(provider, id string) string {
+	if id == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(provider + "\x00" + id))
+	return hex.EncodeToString(sum[:8])
 }
